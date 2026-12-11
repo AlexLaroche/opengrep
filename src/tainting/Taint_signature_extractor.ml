@@ -259,6 +259,56 @@ let mk_param_assumptions ~(taint_inst : TRI.t) (params : IL.param list) :
   in
   env
 
+(* The writes of a signature to one l-value under the same guards, as one
+   write of the union of their taints. A caller adds the taints of each write
+   to the l-value, so this is the same effect; a write per distinct taint set
+   made the signatures of a recursive component grow with every call that
+   joined new taints into a field (thousands of writes to one field of this).
+   A write is kept apart when one of its taints comes from a global, as the
+   merge of the signatures of the implementations of an interface drops such
+   a write whole, or is a source with a precondition, as a union pools the
+   taints its precondition is evaluated on. *)
+let merge_writes_to_same_lval (effects : Effects.t) : Effects.t =
+  let poolable (taints : Taint.taints) : bool =
+    taints |> Taint.Taint_set.to_taint_list
+    |> List.for_all (fun (taint : Taint.taint) ->
+           match taint.Taint.orig with
+           | Taint.Var { base = Taint.BGlob _; _ }
+           | Taint.Shape_var ({ base = Taint.BGlob _; _ }, _)
+           | Taint.Src { precondition = Some _; _ } ->
+               false
+           | _ -> true)
+  in
+  let writes, others =
+    Effects.partition
+      (function
+        | Effect.ToLval { taints; _ } -> poolable taints
+        | _ -> false)
+      effects
+  in
+  let merged =
+    Effects.fold
+      (fun (eff : Effect.t) (acc : Effect.t list) ->
+        match eff with
+        | Effect.ToLval { taints; lval; guards } -> (
+            let same (other : Effect.t) : bool =
+              match other with
+              | Effect.ToLval { lval = lval'; guards = guards'; _ } ->
+                  Int.equal (Taint.compare_lval lval lval') 0
+                  && Effect_guard.equal guards guards'
+              | _ -> false
+            in
+            match List.partition same acc with
+            | [ Effect.ToLval prev ], rest ->
+                Effect.ToLval
+                  { prev with taints = Taint.Taint_set.union prev.taints taints }
+                :: rest
+            | _ -> eff :: acc)
+        | _ -> eff :: acc)
+      writes []
+  in
+  Effects.add_list merged others
+
 let extract_signature (taint_inst : TRI.t) ?(in_env : Taint_lval_env.t option)
     ?(name : IL.name option) ?(signature_db : signature_database option)
     ?(builtin_signature_db : Shape_and_sig.builtin_signature_database option)
@@ -385,7 +435,8 @@ let extract_signature (taint_inst : TRI.t) ?(in_env : Taint_lval_env.t option)
     {
       Signature.params;
       params_il = func_cfg.params;
-      effects = effects_with_preconditions;
+      effects =
+        effects_with_preconditions |> merge_writes_to_same_lval;
     }
   in
   Log.debug (fun m ->
