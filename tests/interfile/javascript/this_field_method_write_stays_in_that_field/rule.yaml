@@ -1,0 +1,14 @@
+rules:
+  - id: this-field-method-write-stays-in-that-field
+    languages: [js]
+    severity: ERROR
+    message: >
+      A method called on an object held in a field of this writes that object,
+      not this or its other fields.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

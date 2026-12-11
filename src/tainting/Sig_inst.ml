@@ -2154,12 +2154,23 @@ let rec instantiate_function_signature ~(lang : Lang.t)
           (match dst_sig_lval.base with T.BThis -> true | _ -> false)
           && callee_on_enclosing_this callee
         then
-          (* keep [BThis] so it composes into the caller's sig *)
+          (* keep [BThis] so it composes into the caller's sig; the callee's
+             [this] is the receiver, [this.items] for [this.items.push(x)] *)
+          let receiver_offset =
+            match callee.IL.e with
+            | IL.Fetch
+                { base = IL.VarSpecial _; rev_offset = _method :: rev_receiver }
+              ->
+                T.offset_of_rev_IL_offset lang ~rev_offset:rev_receiver
+            | _ -> []
+          in
           let taints = inst_taints () in
           if Taints.is_empty taints then []
           else
             [ ToLvalThis
-                { taints; offset = dst_sig_lval.offset; guards = out_guards } ]
+                { taints;
+                  offset = receiver_offset @ dst_sig_lval.offset;
+                  guards = out_guards } ]
         else
           let+ dst_var, dst_offset, (_ : Tok.t) =
             match args with

@@ -1090,7 +1090,9 @@ let lookup_signature_with_object_context env fun_exp arity =
              the graph edge anchored at the method token, as the
              chained-variable branch above does. There is no name-keyed
              database fallback, because a bare method-name lookup would match
-             a method of that name on any class. *)
+             a method of that name on any class. A method no lookup resolves
+             is a built-in one, as [this.items.push(x)] is, as for the
+             chained-variable branch. *)
           match
             signature_via_callee_definition
               ~project_root:env.taint_inst.project_root db
@@ -1109,7 +1111,8 @@ let lookup_signature_with_object_context env fun_exp arity =
               with
               | Some callee_node ->
                   Shape_and_sig.lookup_signature db callee_node arity
-              | None -> None))
+              | None ->
+                  try_builtin_fallback env (fst method_name.ident) arity None))
       | _ -> None)
 
 (* If [fun_exp]'s [id_callee_definition] def-site sid is the function currently

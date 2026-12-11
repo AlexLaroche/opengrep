@@ -1,0 +1,14 @@
+rules:
+  - id: this-field-collection-write-reaches-other-method
+    languages: [js]
+    severity: ERROR
+    message: >
+      A value a method pushes into a collection held in a field of this is in
+      that field when another method reads it.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
