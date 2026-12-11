@@ -35,6 +35,12 @@ type collection_model_kind =
       methods : string list;
       arity : int;
     }
+  (* The receiver and each argument taint the return value: a separator
+     that the result contains, [arr.join(sep)]. *)
+  | ThisAndArgsTaintReturn of {
+      methods : string list;
+      arity : int;
+    }
 
 type construction_form =
   | Bare_call
@@ -117,7 +123,7 @@ let ruby = {
     ThisTaintsReturn { methods = ["fetch"; "dig"; "slice"]; arity = 1 };
     ThisTaintsReturn { methods = ["fetch"; "dig"]; arity = 2 };
     ThisTaintsReturn { methods = ["to_s"; "join"; "flatten"]; arity = 0 };
-    ThisTaintsReturn { methods = ["join"]; arity = 1 };
+    ThisAndArgsTaintReturn { methods = ["join"]; arity = 1 };
   ];
   constructor_names = ["initialize"];
   construction = New_method "new";
@@ -151,7 +157,7 @@ let javascript = {
     ThisTaintsReturn { methods = ["pop"; "shift"]; arity = 0 };
     ThisTaintsReturn { methods = ["at"]; arity = 1 };
     ThisTaintsReturn { methods = ["toString"; "valueOf"; "join"]; arity = 0 };
-    ThisTaintsReturn { methods = ["join"]; arity = 1 };
+    ThisAndArgsTaintReturn { methods = ["join"]; arity = 1 };
   ];
   constructor_names = ["constructor"];
   construction = New_keyword;
@@ -439,7 +445,8 @@ let dart = {
     ArgTaintsThis { methods = ["write"; "writeln"; "writeAll"]; arity = 1; taint_arg_index = 0; returns_this = false };
     (* accessors - this taints return *)
     ThisTaintsReturn { methods = ["removeLast"; "toString"; "join"; "toList"; "toSet"]; arity = 0 };
-    ThisTaintsReturn { methods = ["removeAt"; "elementAt"; "remove"; "join"]; arity = 1 };
+    ThisTaintsReturn { methods = ["removeAt"; "elementAt"; "remove"]; arity = 1 };
+    ThisAndArgsTaintReturn { methods = ["join"]; arity = 1 };
   ];
   (* Dart constructors are class-named (User.User), which is_constructor
      covers via the class-name equality check *)

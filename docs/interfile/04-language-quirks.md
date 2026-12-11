@@ -1278,6 +1278,15 @@ returns, as the promise `then` returns resolves to that value.
 `onRejected` receives no taint.  A class that defines its own `then`
 keeps it: the call resolves to that method.
 
+## Common to all languages: collection models
+
+The built-in model of `join` with a separator, in JavaScript,
+TypeScript, Ruby and Dart, returns the taints of the receiver and of
+the separator, which the result contains
+(`Lang_config.ThisAndArgsTaintReturn`;
+`tests/interfile/javascript/join_separator_taints_result/` and the
+same case under `ruby/` and `dart/`).
+
 ## Common to all languages: parent class lookup
 
 `Mro.inherit_into_type_state` looks the path of a parent class up in

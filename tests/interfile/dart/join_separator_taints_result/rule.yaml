@@ -1,0 +1,12 @@
+rules:
+  - id: join-separator-taints-result
+    languages: [dart]
+    severity: ERROR
+    message: The separator of join is part of its result.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

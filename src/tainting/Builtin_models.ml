@@ -499,8 +499,22 @@ let add_this_taints_return_signatures db method_names arity =
   let effects = Effects.singleton (return_effect (this_taint_set ())) in
   add_method_signatures db method_names arity effects
 
+(** Add signatures where 'this' and every argument taint the return value
+    (e.g., join with a separator) *)
+let add_this_and_args_taint_return_signatures (db : builtin_signature_database)
+    (method_names : string list) (arity : int) : builtin_signature_database =
+  let ret_taints =
+    List.init arity Fun.id
+    |> List.fold_left
+         (fun (acc : Taint.Taint_set.t) (i : int) ->
+           Taint.Taint_set.union acc (arg_taint_set i))
+         (this_taint_set ())
+  in
+  add_method_signatures db method_names arity
+    (Effects.singleton (return_effect ret_taints))
+
 (** Add collection models to a builtin signature database *)
-let add_collection_models db (lang : Lang.t) : builtin_signature_database =
+let add_collection_models (db : builtin_signature_database) (lang : Lang.t) : builtin_signature_database =
   let config = Lang_config.get lang in
   List.fold_left
     (fun acc_db coll_config ->
@@ -509,7 +523,9 @@ let add_collection_models db (lang : Lang.t) : builtin_signature_database =
           add_arg_taints_this_signatures acc_db methods arity ~taint_arg_index
             ~returns_this ()
       | Lang_config.ThisTaintsReturn { methods; arity } ->
-          add_this_taints_return_signatures acc_db methods arity)
+          add_this_taints_return_signatures acc_db methods arity
+      | Lang_config.ThisAndArgsTaintReturn { methods; arity } ->
+          add_this_and_args_taint_return_signatures acc_db methods arity)
     db config.collection_configs
 
 (** Create a builtin signature database with all built-in models (HOFs + collections) *)
