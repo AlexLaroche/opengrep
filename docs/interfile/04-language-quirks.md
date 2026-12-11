@@ -1315,6 +1315,51 @@ returns, as the promise `then` returns resolves to that value.
 `onRejected` receives no taint.  A class that defines its own `then`
 keeps it: the call resolves to that method.
 
+## JavaScript, TypeScript, Python and Lua: calls of `a || f`
+
+```javascript
+(findReplacementFunc(plugins) || generateCode)(ast, options);
+```
+
+In JavaScript, TypeScript, Python and Lua, the value of a logical OR, a
+logical AND or a nullish coalescing is one of its operands
+(`Lang_config.operator_returns_operand`), so a call of such an
+expression calls the value of an operand. The operand of `a && f` that
+is called is `f`: `a` is the value only when it is falsy, and no
+function of the project is (`Lang_config.callable_operands`). The call
+graph resolves each operand that may be called, nested operators of
+that kind and Python's operators of three operands or more included, as
+a callee of the call (`Graph_from_AST.operand_call_edges`), and the taint engine
+joins the results of a call of each one. An operand without signature
+contributes the result of an unknown call, the taints of the arguments
+(`tests/interfile/javascript/call_of_logical_or_resolves_operand/`,
+`call_of_logical_or_with_unknown_operand/`,
+`call_of_logical_or_with_member_operand/`,
+`call_of_logical_or_with_this_method_operand/`,
+`call_of_nested_logical_or_resolves_operand/`,
+`call_of_logical_and_calls_last_operand/`,
+`call_of_nullish_coalescing_calls_each_operand/`;
+`tests/interfile/typescript/call_of_logical_or_resolves_operand/`;
+`tests/interfile/python/call_of_or_calls_each_operand/`,
+`call_of_or_with_three_operands/`;
+`tests/interfile/lua/call_of_or_calls_each_operand/`).
+
+An operand of the form `o.m` is called without receiver in JavaScript,
+TypeScript and Lua, where the value of `o.m` is the function alone (`Lang_config.member_value_binds_receiver`), and on `o` in Python,
+where it is a bound method
+(`tests/interfile/javascript/call_of_logical_or_with_method_operand_has_no_receiver/`,
+`tests/interfile/python/call_of_or_with_method_operand_binds_receiver/`).
+An operand that is a class is called as an unknown function, whose
+result has the taints of the arguments: `Object_initialization`
+constructs objects for a call of the class itself, not for a call of an
+operand (`tests/interfile/python/call_of_or_of_classes_is_unknown_call/`).
+
+The operators of this kind in PHP, Hack, C#, Swift, Kotlin, Dart,
+Clojure and Julia are not handled. In Ruby, Elixir and Crystal a function value is
+called with `.call` or `.()`, not `(...)`.
+A call through a local holding such an expression, `const g = a || f;
+g(x)`, does not resolve.
+
 ## Common to all languages: collection models
 
 The built-in model of `join` with a separator, in JavaScript,

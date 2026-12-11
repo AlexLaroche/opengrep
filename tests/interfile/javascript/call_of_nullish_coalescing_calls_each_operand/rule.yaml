@@ -1,0 +1,12 @@
+rules:
+  - id: call-of-nullish-coalescing-calls-each-operand
+    languages: [js]
+    severity: ERROR
+    message: A call of a ?? f calls the value of one of its operands.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

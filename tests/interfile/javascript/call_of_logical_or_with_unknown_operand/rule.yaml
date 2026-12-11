@@ -1,0 +1,12 @@
+rules:
+  - id: call-of-logical-or-with-unknown-operand
+    languages: [js]
+    severity: ERROR
+    message: A call of a || f with an unknown a returns the taints of its arguments.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

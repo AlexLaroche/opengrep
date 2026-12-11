@@ -1,0 +1,12 @@
+rules:
+  - id: call-of-or-calls-each-operand
+    languages: [python]
+    severity: ERROR
+    message: A call of a or f calls the value of one of its operands.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

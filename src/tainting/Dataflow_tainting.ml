@@ -2651,7 +2651,27 @@ let unknown_call_result (env : env)
   in
   (taints, S.Bot, env.lval_env)
 
-let check_function_call (env : env) (fun_exp : IL.exp)
+(* Whether the definition that call graph extraction stamps on the callee
+   [e] is a constructor: [e] is a class, and a call of it constructs an
+   object. *)
+let callee_definition_is_constructor (env : env) (e : IL.exp) : bool =
+  Option.is_some env.signature_db
+  &&
+  let callee_definition_sid =
+    match e.e with
+    | Fetch { base = Var name; rev_offset = [] } ->
+        !(name.id_info.G.id_callee_definition)
+    | Fetch { base = Var _; rev_offset = [ { o = Dot m; _ } ] } ->
+        !(m.id_info.G.id_callee_definition)
+    | _ -> None
+  in
+  match callee_definition_sid with
+  | Some sid when not (G.SId.is_unsafe_default sid) ->
+      let rname, _, _, _ = G.SId.to_loc sid in
+      Object_initialization.is_constructor env.taint_inst.lang rname None
+  | _ -> false
+
+let rec check_function_call (env : env) (fun_exp : IL.exp)
     (args : IL.exp argument list)
     (args_taints : (Taints.t * S.shape) argument list) () :
     (Taints.t * S.shape * Lval_env.t) option =
@@ -2664,7 +2684,58 @@ let check_function_call (env : env) (fun_exp : IL.exp)
              apply_signature env e args args_taints fun_sig))
       @ [ unknown_call_result env args_taints ]
       |> join_call_results ~lang:env.taint_inst.lang
-  | None -> check_function_call_by_lookup env fun_exp args args_taints ()
+  | None -> (
+      match fun_exp.e with
+      | Operator ((op, _), _)
+        when Lang_config.operator_returns_operand env.taint_inst.lang op ->
+          operand_calls env (operand_callees env fun_exp) args args_taints
+      | _ -> check_function_call_by_lookup env fun_exp args args_taints ())
+
+(* The operands of a callee [a || f] that the call may call, as in
+   [Graph_from_AST.operand_callees]. Where the value of [o.m] is not bound
+   to [o] ([Lang_config.member_value_binds_receiver]), the operand [o.m] is
+   called without receiver: its base is an undefined value, of which no
+   variable holds the fields that the signature of [m] reads or writes on
+   [this]. *)
+and operand_callees (env : env) (callee : IL.exp) : IL.exp list =
+  match callee.e with
+  | Operator ((op, _), operands)
+    when Lang_config.operator_returns_operand env.taint_inst.lang op ->
+      operands
+      |> List.map IL_helpers.exp_of_arg
+      |> Lang_config.callable_operands op
+      |> List.concat_map (operand_callees env)
+  | Fetch { rev_offset = ({ o = Dot m; _ } as method_offset) :: _; _ }
+    when not (Lang_config.member_value_binds_receiver env.taint_inst.lang) ->
+      let undefined =
+        { e = Literal (G.Undefined (snd m.ident)); eorig = NoOrig }
+      in
+      [ { callee with
+          e = Fetch { base = Mem undefined; rev_offset = [ method_offset ] } } ]
+  | _ -> [ callee ]
+
+(* A call of [a || f]: it calls the value of one of the operands, so its
+   result joins that of a call of each operand. The call of an operand
+   without signature is that of an unknown function, and so is the call of
+   a class: [Object_initialization] constructs objects for a call of the
+   class itself, not here. *)
+and operand_calls (env : env) (operands : IL.exp list)
+    (args : IL.exp argument list)
+    (args_taints : (Taints.t * S.shape) argument list) :
+    (Taints.t * S.shape * Lval_env.t) option =
+  let results =
+    operands
+    |> List.map (fun (operand : IL.exp) ->
+           if callee_definition_is_constructor env operand then None
+           else check_function_call env operand args args_taints ())
+  in
+  if List.for_all Option.is_none results then None
+  else
+    results
+    |> List.map
+         (fun (result : (Taints.t * S.shape * Lval_env.t) option) ->
+           Option.value result ~default:(unknown_call_result env args_taints))
+    |> join_call_results ~lang:env.taint_inst.lang
 
 let check_function_call_callee ~(arity : int) env e =
   match e.e with
@@ -2726,20 +2797,7 @@ let call_with_intrafile lval_opt e env args instr =
         when fst name.IL.ident <> "new"
              || not Lang.(env.taint_inst.lang =*= Ruby || env.taint_inst.lang =*= Crystal) -> false
       | _ -> true) &&
-      Option.is_some env.signature_db &&
-      let callee_definition_sid = match e.e with
-        | Fetch { base = Var name; rev_offset = [] } ->
-            !(name.id_info.G.id_callee_definition)
-        | Fetch { base = Var _; rev_offset = [ { o = Dot m; _ } ] } ->
-            !(m.id_info.G.id_callee_definition)
-        | _ -> None
-      in
-      (match callee_definition_sid with
-       | Some sid when not (G.SId.is_unsafe_default sid) ->
-           let (rname, _, _, _) = G.SId.to_loc sid in
-           Object_initialization.is_constructor env.taint_inst.lang
-             rname None
-       | _ -> false)
+      callee_definition_is_constructor env e
     in
     (* Detect Ruby/Scala/Kotlin implicit block pattern:
      * When a call has a single lambda argument (as a Fetch of a lambda lval),

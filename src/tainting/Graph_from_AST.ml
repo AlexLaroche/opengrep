@@ -287,6 +287,62 @@ let identify_call_target ~(lang : Lang.t) ~(final_bindings : G.SId.t list)
     Some fn_id
   | None -> identify_callee_cached ~call_arity callee
 
+(* The operands of a callee [a || f] whose value is one of its operands
+   ([Lang_config.operator_returns_operand]) that the call may call
+   ([Lang_config.callable_operands]), or [None] for any other callee. *)
+let callable_operands_of_callee ~(lang : Lang.t) (callee : G.expr) :
+    G.expr list option =
+  match callee.G.e with
+  | G.Call ({ G.e = G.IdSpecial (G.Op op, _); _ }, (_, (_ :: _ :: _ as args), _))
+    when Lang_config.operator_returns_operand lang op ->
+      args
+      |> List.filter_map (fun (arg : G.argument) ->
+             match arg with
+             | G.Arg (operand : G.expr) -> Some operand
+             | _ -> None)
+      |> Lang_config.callable_operands op
+      |> Option.some
+  | _ -> None
+
+(* The callees of a call of [callee], with nested operators of
+   [callable_operands_of_callee] flattened. *)
+let rec operand_callees ~(lang : Lang.t) (callee : G.expr) : G.expr list =
+  match callable_operands_of_callee ~lang callee with
+  | Some (operands : G.expr list) ->
+      List.concat_map (operand_callees ~lang) operands
+  | None -> [ callee ]
+
+let first_token (any : G.any) : Tok.t =
+  match AST_generic_helpers.ii_of_any any with
+  | tok :: _ -> tok
+  | [] -> Tok.unsafe_fake_tok ""
+
+(* The token an edge to the callee [callee] is anchored at, which the taint
+   engine reads: the method of [o.m], or the first token of [at], the call
+   or the callee itself. *)
+let edge_anchor ~(at : G.expr) (callee : G.expr) : Tok.t =
+  match callee.G.e with
+  | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) -> method_tok
+  | _ -> first_token (G.E at)
+
+(* The edges of a call of [a || f]: each operand that refers to a function
+   of the project, resolved as a callee of the call. *)
+let operand_call_edges ~(lang : Lang.t) ~(final_bindings : G.SId.t list)
+    ~(identify_callee_uncached : call_arity:int -> G.expr -> fn_id option)
+    ~(identify_callee_cached : call_arity:int -> G.expr -> fn_id option)
+    ~(call_arity : int) (callee : G.expr) : (fn_id * Tok.t) list =
+  match callable_operands_of_callee ~lang callee with
+  | None -> []
+  | Some (operands : G.expr list) ->
+      List.concat_map (operand_callees ~lang) operands
+      |> List.filter_map (fun (operand : G.expr) ->
+             let* (fn_id : fn_id) =
+               identify_call_target ~lang ~final_bindings
+                 ~identify_callee_uncached ~identify_callee_cached ~call_arity
+                 operand
+             in
+             Some (fn_id, edge_anchor ~at:operand operand))
+
 (* Whether the function [outer] is, or encloses, the function at [path]:
    the calls of a function nested in a method, an arrow say, are calls of
    the method. *)
@@ -543,15 +599,8 @@ let extract_calls ~(lang : Lang.t)
                 match callee.G.e with
                 | G.DotAccess (_, _, G.FN (G.Id (("new", _), _)))
                   when Lang.(lang =*= Ruby || lang =*= Crystal) ->
-                  (match AST_generic_helpers.ii_of_any (G.E e) with
-                   | tok :: _ -> tok
-                   | [] -> Tok.unsafe_fake_tok "")
-                | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) ->
-                  method_tok
-                | _ ->
-                  (match AST_generic_helpers.ii_of_any (G.E e) with
-                   | tok :: _ -> tok
-                   | [] -> Tok.unsafe_fake_tok "")
+                  first_token (G.E e)
+                | _ -> edge_anchor ~at:e callee
               in
               (fn_id, tok) :: calls
             | None ->
@@ -567,6 +616,9 @@ let extract_calls ~(lang : Lang.t)
           let calls =
             computed_this_method_edges ~lang ~func_lookup ~caller_parent_path
               call_callee
+            @ operand_call_edges ~lang ~final_bindings
+                ~identify_callee_uncached ~identify_callee_cached ~call_arity
+                call_callee
             @ calls
           in
           let calls = List.fold_left unresolved_arg_call calls call_args_list in
@@ -582,12 +634,7 @@ let extract_calls ~(lang : Lang.t)
                  [id_info] onto the IL ctor callee, so the stamp is what
                  the engine's signature lookup reads for [new Cls(...)]. *)
               set_callee_definition ~allow_located_fake:true id_info fn_id;
-              let tok =
-                match AST_generic_helpers.ii_of_any (G.T ty) with
-                | tok :: _ -> tok
-                | [] -> Tok.unsafe_fake_tok ""
-              in
-              (fn_id, tok) :: calls
+              (fn_id, first_token (G.T ty)) :: calls
             | None -> calls
           in
           let calls = List.fold_left unresolved_arg_call calls args_list in
@@ -673,15 +720,7 @@ let extract_toplevel_calls ~(lang : Lang.t)
       let call_arity = List.length args_list in
       (match identify_callee_cached ~call_arity callee with
        | Some fn_id ->
-         let tok =
-           match callee.G.e with
-           | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) ->
-             method_tok
-           | _ ->
-             (match AST_generic_helpers.ii_of_any (G.E e) with
-              | tok :: _ -> tok
-              | [] -> Tok.unsafe_fake_tok "")
-         in
+         let tok = edge_anchor ~at:e callee in
          Log.debug (fun m ->
            m "CALL_EXTRACT: Found top-level call to %s" (show_fn_id fn_id));
          (fn_id, tok) :: acc

@@ -1,0 +1,12 @@
+rules:
+  - id: call-of-logical-and-calls-last-operand
+    languages: [js]
+    severity: ERROR
+    message: A call of a && f calls f, never a.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

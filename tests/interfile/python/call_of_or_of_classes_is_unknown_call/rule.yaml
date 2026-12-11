@@ -1,0 +1,12 @@
+rules:
+  - id: call-of-or-of-classes-is-unknown-call
+    languages: [python]
+    severity: ERROR
+    message: A call of A or B, whose operands are classes, returns the taints of its arguments.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,12 @@
+rules:
+  - id: call-of-or-with-three-operands
+    languages: [python]
+    severity: ERROR
+    message: A call of a or b or f calls f.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

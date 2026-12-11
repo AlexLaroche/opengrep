@@ -623,6 +623,43 @@ let bound_function_methods (lang : Lang.t) : string list =
   | Lang.Ts -> [ "bind" ]
   | _ -> []
 
+(* The operators whose value is one of their operands, not a boolean, for
+   which a call of the expression, [(a || f)(x)], calls the value of an
+   operand: JavaScript's and TypeScript's [||], [&&] and [??], Python's and
+   Lua's [or] and [and]. [a || b] is [a] when [a] is truthy and [b]
+   otherwise, [a && b] is [a] when [a] is falsy and [b] otherwise, [a ?? b]
+   is [a] when [a] is neither null nor undefined and [b] otherwise. The
+   operators of this kind in PHP, Hack, C#, Swift, Kotlin, Dart, Clojure and
+   Julia are not handled. *)
+let operator_returns_operand (lang : Lang.t) (op : AST_generic.operator) : bool
+    =
+  match (lang, op) with
+  | (Lang.Js | Lang.Ts), (AST_generic.Or | AST_generic.And | AST_generic.Nullish)
+  | ( (Lang.Python | Lang.Python2 | Lang.Python3 | Lang.Lua),
+      (AST_generic.Or | AST_generic.And) ) ->
+      true
+  | _ -> false
+
+(* The operands of an [op] that [operator_returns_operand] holds whose value
+   a call of the expression may call: the value of [a && f] is [a] only when
+   [a] is falsy, and no function of the project is, so only the last operand
+   of [&&] may be called. *)
+let callable_operands (op : AST_generic.operator) (operands : 'a list) :
+    'a list =
+  match (op, List.rev operands) with
+  | AST_generic.And, last :: _ -> [ last ]
+  | _ -> operands
+
+(* Whether the value of [o.m], for a method [m], is bound to [o], so that a
+   call of it receives [o] as [this] or [self]. In JavaScript and TypeScript
+   it is the function alone, which a call receives no [o] for; in Lua it is
+   the function alone, which [o:m(...)] passes [o] to as its explicit [self]
+   parameter, so no signature of Lua reads a receiver. *)
+let member_value_binds_receiver (lang : Lang.t) : bool =
+  match lang with
+  | Lang.Js | Lang.Ts | Lang.Lua -> false
+  | _ -> true
+
 (* Languages where [super.f] in a class resolves to the next class after it
    in the linearisation of the receiver's class, not of the class that holds
    the call: Solidity, and Dart, where [super] in a mixin refers to the

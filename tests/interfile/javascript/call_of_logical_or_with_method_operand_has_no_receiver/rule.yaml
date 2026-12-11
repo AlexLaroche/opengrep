@@ -1,0 +1,12 @@
+rules:
+  - id: call-of-logical-or-with-method-operand-has-no-receiver
+    languages: [js]
+    severity: ERROR
+    message: A call of a || o.m calls m without o as this.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

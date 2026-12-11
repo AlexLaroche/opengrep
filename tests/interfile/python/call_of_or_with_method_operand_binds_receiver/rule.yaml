@@ -1,0 +1,12 @@
+rules:
+  - id: call-of-or-with-method-operand-binds-receiver
+    languages: [python]
+    severity: ERROR
+    message: A call of a or o.m calls m on o.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,12 @@
+rules:
+  - id: call-of-logical-or-resolves-operand
+    languages: [ts]
+    severity: ERROR
+    message: A call of a || f calls f.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
