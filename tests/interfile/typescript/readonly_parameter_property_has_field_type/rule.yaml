@@ -1,0 +1,12 @@
+rules:
+  - id: readonly-parameter-property-has-field-type
+    languages: [ts]
+    severity: ERROR
+    message: A method call on a readonly parameter property resolves in the class of its type.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

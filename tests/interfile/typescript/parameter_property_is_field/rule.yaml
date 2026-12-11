@@ -1,0 +1,12 @@
+rules:
+  - id: parameter-property-is-field
+    languages: [ts]
+    severity: ERROR
+    message: A constructor parameter with an access modifier, readonly or override is a property.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

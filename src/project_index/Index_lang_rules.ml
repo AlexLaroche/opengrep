@@ -643,18 +643,11 @@ let go : t = { default with
 
 let typescript_class_constructor_synth_fields
     (fdef : G.function_definition) : (string * G.type_) list =
-  let is_param_property_attr (attr : G.attribute) : bool =
-    match attr with
-    | G.KeywordAttr (kw, _) ->
-      (match kw with
-       | G.Private | G.Public | G.Protected | G.Mutable -> true
-       | _ -> false)
-    | _ -> false
-  in
   Tok.unbracket fdef.G.fparams
   |> List.filter_map (function
     | G.Param { pname = Some (pn, _); ptype = Some pty; pattrs; _ }
-      when List.exists is_param_property_attr pattrs -> Some (pn, pty)
+      when AST_to_IL.parameter_declares_property Lang.Ts pattrs ->
+      Some (pn, pty)
     | _ -> None)
 
 (* The extensions a specifier leaves out: the source extensions

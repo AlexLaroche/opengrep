@@ -525,6 +525,22 @@ let member_of_dynamic_field (lang : Lang.t) (member : G.expr) :
       Some (id, id_info)
   | _ -> None
 
+(* Whether a constructor parameter with the attributes [pattrs] also declares
+   a property that it initialises: a TypeScript parameter property carries an
+   access modifier, [readonly] (which the front end carries as [Const]) or
+   [override]. *)
+let parameter_declares_property (lang : Lang.t) (pattrs : G.attribute list) :
+    bool =
+  List.exists
+    (fun (attr : G.attribute) ->
+      match (lang, attr) with
+      | ( Lang.Ts,
+          G.KeywordAttr
+            ((G.Public | G.Private | G.Protected | G.Const | G.Override), _) ) ->
+          true
+      | _ -> false)
+    pattrs
+
 let rec lval env eorig : stmts * lval =
   match eorig.G.e with
   | G.N n -> ([], name env n)
@@ -5197,8 +5213,21 @@ and block_of_yielding_method env fdef fparams : (name * param list) option =
   else None
 
 (* Crystal: a parameter [@x] assigns its argument to the field [@x] of
- * [self] when the method is entered. *)
-and instance_var_param_assigns env (fparams : G.parameters) : stmts =
+ * [self] when the method is entered. A parameter that declares a property
+ * ([parameter_declares_property]) assigns its argument to that property of
+ * [this]. *)
+and instance_var_param_assigns (env : env) (fparams : G.parameters) : stmts =
+  let assign_field (receiver : G.special) ((_, tok) as i : G.ident)
+      (pinfo : G.id_info) : stmts =
+    let field =
+      G.DotAccess
+        (G.IdSpecial (receiver, tok) |> G.e, tok, G.FN (G.Id (i, G.empty_id_info ())))
+      |> G.e
+    in
+    let ss, lv = lval env field in
+    let arg = mk_e (Fetch (lval_of_base (Var (var_of_id_info i pinfo)))) NoOrig in
+    ss @ [ mk_s (Instr (mk_i (Assign (lv, arg)) NoOrig)) ]
+  in
   Tok.unbracket fparams
   |> List.concat_map (fun (param : G.parameter) ->
          match param with
@@ -5208,15 +5237,10 @@ and instance_var_param_assigns env (fparams : G.parameters) : stmts =
                     | G.OtherAttribute (("InstanceVar", _), []) -> true
                     | _ -> false)
                   pattrs ->
-             let tok = snd i in
-             let field =
-               G.DotAccess
-                 (G.IdSpecial (G.Self, tok) |> G.e, tok, G.FN (G.Id (i, G.empty_id_info ())))
-               |> G.e
-             in
-             let ss, lv = lval env field in
-             let arg = mk_e (Fetch (lval_of_base (Var (var_of_id_info i pinfo)))) NoOrig in
-             ss @ [ mk_s (Instr (mk_i (Assign (lv, arg)) NoOrig)) ]
+             assign_field G.Self i pinfo
+         | G.Param { pname = Some i; pinfo; pattrs; _ }
+           when parameter_declares_property env.lang pattrs ->
+             assign_field G.This i pinfo
          | _ -> [])
 
 and function_definition env fdef : function_definition =

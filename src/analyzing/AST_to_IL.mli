@@ -12,3 +12,7 @@ val member_of_dynamic_field :
   Lang.t -> AST_generic.expr -> (AST_generic.ident * AST_generic.id_info) option
 
 val var_of_id_info : AST_generic.ident -> AST_generic.id_info -> IL.name
+
+val parameter_declares_property : Lang.t -> AST_generic.attribute list -> bool
+(** Whether a constructor parameter with these attributes also declares a
+    property that it initialises: a TypeScript parameter property. *)

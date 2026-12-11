@@ -440,6 +440,22 @@ it, so it can bind a class the object does not hold. The rule
 applies only to the receiver of a call, `new env.Compiler().compile()`,
 not to a variable assigned the new object.
 
+### Parameter properties
+
+```typescript
+class Holder {
+  constructor(private x: string, readonly z: string) {}
+}
+```
+
+A constructor parameter with an access modifier, `readonly` or
+`override` declares a property and initialises it
+(`AST_to_IL.parameter_declares_property`): the lowering starts the
+constructor with `this.x = x`, and the index gives the property the
+parameter's type
+(`tests/interfile/typescript/parameter_property_is_field/`,
+`tests/interfile/typescript/readonly_parameter_property_has_field_type/`).
+
 ## Rust
 
 ### `impl Foo { fn bar() }`
