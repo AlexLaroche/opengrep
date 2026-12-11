@@ -13,6 +13,14 @@ type module_files = {
   mf_modules : Names.Module_qn.t Common.SMap.t;
   mf_paths : path_entry list;
   mf_candidates : Fpath.t -> string list;
+  mf_node_modules : bool;
+  (* The directories that hold an indexed file, at any depth: a package
+     directory outside them has nothing to resolve to. *)
+  mf_dirs : (string, unit) Hashtbl.t;
+  (* The [main] of each package directory probed, read once by the
+     parallel indexing. *)
+  mf_mains : (string, Fpath.t option) Hashtbl.t;
+  mf_mains_lock : Mutex.t;
 }
 
 type specifier_resolution =
@@ -83,6 +91,88 @@ let module_of_bare (files : module_files) (specifier : string)
           entry.pe_targets)
     files.mf_paths
 
+(* The [main] file that the [package.json] of [pkg_dir] names. *)
+let package_main (files : module_files) (pkg_dir : Fpath.t) : Fpath.t option =
+  let key = Fpath.to_string pkg_dir in
+  match
+    Mutex.protect files.mf_mains_lock (fun () ->
+        Hashtbl.find_opt files.mf_mains key)
+  with
+  | Some main -> main
+  | None ->
+      let manifest = Fpath.(pkg_dir / "package.json") in
+      let main =
+        if not (Sys.file_exists (Fpath.to_string manifest)) then None
+        else
+          Nonfatal.catch ~on:manifest ~default:None (fun () ->
+              match Yojson.Basic.from_file (Fpath.to_string manifest) with
+              | `Assoc fields -> (
+                  match List.assoc_opt "main" fields with
+                  | Some (`String main) -> (
+                      match Fpath.of_string main with
+                      | Ok main ->
+                          Some (Fpath.append pkg_dir main |> Fpath.normalize)
+                      | Error _ -> None)
+                  | _ -> None)
+              | _ -> None)
+      in
+      Mutex.protect files.mf_mains_lock (fun () ->
+          Hashtbl.replace files.mf_mains key main);
+      main
+
+(* The file of a package that a bare specifier names, as Node finds it: in
+   the [node_modules] of the importing file's directory or of the nearest
+   ancestor that has it, its [main] or its index for the package itself.
+   Only the indexed files are probed: a nearer copy of a package whose
+   entry file is not indexed is passed over, where Node would stop at it. *)
+let module_of_node_modules (files : module_files) ~(current_file : Fpath.t)
+    (specifier : string) : Names.Module_qn.t option =
+  match Fpath.of_string specifier with
+  | Error _ -> None
+  | Ok spec when Fpath.is_abs spec -> None
+  | Ok spec ->
+      let rec look (dir : Fpath.t) : Names.Module_qn.t option =
+        let pkg_dir =
+          Fpath.append Fpath.(dir / "node_modules") spec
+          |> Fpath.normalize |> Fpath.rem_empty_seg
+        in
+        let indexed (d : Fpath.t) =
+          Hashtbl.mem files.mf_dirs (Fpath.to_string (Fpath.rem_empty_seg d))
+        in
+        (* [pkg] is a directory of indexed files, [pkg/file] a file in one *)
+        let found =
+          if not (indexed pkg_dir || indexed (Fpath.parent pkg_dir)) then None
+          else
+            let mains =
+              if not (indexed pkg_dir) then []
+              else
+                match package_main files pkg_dir with
+                | Some main -> files.mf_candidates (Fpath.rem_empty_seg main)
+                | None -> []
+            in
+            (* as Node: the file [pkg.js], then the directory's [main], then
+               its index *)
+            let in_dir, as_file =
+              List.partition
+                (fun (c : string) ->
+                  Fpath.is_prefix pkg_dir (Fpath.v c)
+                  && not (Fpath.equal (Fpath.v c) pkg_dir))
+                (files.mf_candidates pkg_dir)
+            in
+            module_of_candidates files (as_file @ mains @ in_dir)
+        in
+        match found with
+        | Some _ -> found
+        | None ->
+            let parent = Fpath.parent dir |> Fpath.normalize in
+            if Fpath.is_current_dir dir || Fpath.is_root dir
+               || Fpath.equal parent dir
+               || List.exists (String.equal "..") (Fpath.segs parent)
+            then None
+            else look parent
+      in
+      look (Fpath.parent current_file |> Fpath.normalize |> Fpath.rem_empty_seg)
+
 let module_of_specifier (files : module_files) ~(uri : bool)
     ~(relative_first : bool) ~(current_file : Fpath.t) (specifier : string)
     : Names.Module_qn.t option =
@@ -95,7 +185,12 @@ let module_of_specifier (files : module_files) ~(uri : bool)
     match module_of_relative files ~current_file specifier with
     | Some _ as found -> found
     | None -> module_of_bare files specifier
-  else module_of_bare files specifier
+  else
+    match module_of_bare files specifier with
+    | Some _ as found -> found
+    | None when files.mf_node_modules ->
+        module_of_node_modules files ~current_file specifier
+    | None -> None
 
 let module_qn_of_file ~(cfg : Index_lang_rules.t)
     ~(go_modules : Go_modules.t) ~(rust_crates : Rust_crates.t)
@@ -155,7 +250,26 @@ let specifier_resolution_of_files ~(cfg : Index_lang_rules.t)
             { pe_pattern = pattern_of_string key;
               pe_targets = List.map pattern_of_string targets })
           paths;
-      mf_candidates = cfg.Index_lang_rules.specifier_candidates }
+      mf_candidates = cfg.Index_lang_rules.specifier_candidates;
+      mf_node_modules = cfg.Index_lang_rules.node_modules_lookup;
+      mf_dirs =
+        (let dirs = Hashtbl.create 64 in
+         if cfg.Index_lang_rules.node_modules_lookup then
+           List.iter
+             (fun (file : Fpath.t) ->
+               let rec add (dir : Fpath.t) =
+                 let key = Fpath.to_string dir in
+                 if not (Hashtbl.mem dirs key) then (
+                   Hashtbl.replace dirs key ();
+                   let parent = Fpath.parent dir |> Fpath.rem_empty_seg in
+                   if not (Fpath.equal parent dir || Fpath.is_current_dir dir)
+                   then add parent)
+               in
+               add (Fpath.parent file |> Fpath.rem_empty_seg))
+             files;
+         dirs);
+      mf_mains = Hashtbl.create 16;
+      mf_mains_lock = Mutex.create () }
 
 let relative_head ~(cfg : Index_lang_rules.t) (segment : string)
     : Index_lang_rules.relative_module option =

@@ -296,6 +296,18 @@ relative to the project root (`Ts_modules.normalize_pattern`).  The `paths` of t
 root map specifiers to files
 (`tests/interfile/typescript/tsconfig_paths_binds_file/`).
 
+A bare specifier that no `paths` entry maps (`require("pkg")`,
+`require("pkg/file")`) names a package in the `node_modules` of the
+importing file's directory or of the nearest ancestor, as Node finds
+it: the file `pkg.js`, then the `main` of the package's `package.json`,
+then its index (`Module_paths.module_of_node_modules`,
+`tests/interfile/javascript/require_of_package_resolves_in_node_modules/`).
+Only scanned files resolve, and the default ignores skip
+`node_modules`: a scan of the dependencies needs
+`--x-ignore-semgrepignore-files` or its own `.semgrepignore`. The
+`exports` and `browser` fields of `package.json` are not read, and the
+links of workspace packages are not followed.
+
 ### Exports and imports
 
 ```typescript

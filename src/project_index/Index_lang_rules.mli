@@ -90,6 +90,10 @@ type t = {
      its library (Dart [part 'x.dart';]). *)
   library_parts_of_ast : G.program -> string list;
   specifier_candidates : Fpath.t -> string list;
+  (* A bare specifier that no configured path maps names a package in a
+     [node_modules] directory of the importing file or of one of its
+     ancestors, as Node resolves it. *)
+  node_modules_lookup : bool;
   (* [import "path";] without an alias binds every top-level name of the
      file (Solidity). *)
   path_import_binds_all_names : bool;

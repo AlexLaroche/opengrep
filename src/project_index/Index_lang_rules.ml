@@ -88,6 +88,10 @@ type t = {
      its library (Dart [part 'x.dart';]). *)
   library_parts_of_ast : G.program -> string list;
   specifier_candidates : Fpath.t -> string list;
+  (* A bare specifier that no configured path maps names a package in a
+     [node_modules] directory of the importing file or of one of its
+     ancestors, as Node resolves it. *)
+  node_modules_lookup : bool;
   (* [import "path";] without an alias binds every top-level name of the
      file (Solidity). *)
   path_import_binds_all_names : bool;
@@ -369,6 +373,7 @@ let default : t = {
   file_imports_of_expr = (fun (_ : G.expr) -> []);
   library_parts_of_ast = (fun _ -> []);
   specifier_candidates = (fun (base : Fpath.t) -> [ Fpath.to_string base ]);
+  node_modules_lookup = false;
   path_import_binds_all_names = false;
   wildcard_import_omits_underscore_names = false;
   imports_bind_in_statement_order = false;
@@ -687,6 +692,7 @@ let typescript : t = { default with
   include_anonymous_funcs = false;
   specifiers_name_files = true;
   specifier_candidates = candidates_of_base;
+  node_modules_lookup = true;
   discover_project =
     (fun ~(project_root : Fpath.t) ->
       let excludes, module_paths = Ts_modules.discover ~project_root in
