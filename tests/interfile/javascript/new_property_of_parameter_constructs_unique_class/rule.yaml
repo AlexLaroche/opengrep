@@ -1,0 +1,14 @@
+rules:
+  - id: new-property-of-parameter-constructs-unique-class
+    languages: [js]
+    severity: ERROR
+    message: >
+      new env.Name(...), where env is a parameter of unknown type, constructs
+      the class Name when the project defines one class of that name.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

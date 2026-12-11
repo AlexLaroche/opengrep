@@ -392,6 +392,21 @@ let with_inherited_overloads ~(nearer : Func_info.t list)
              nearer))
       farther
 
+(* The classes of the project whose bare name is [bare_name]. *)
+let classes_with_bare_name (t : t) (bare_name : string) : Names.Class_qn.t list =
+  let defined =
+    Common.SMap.find_opt bare_name t.class_qn_by_definition
+    |> Option.value ~default:[]
+    |> List.map snd
+  in
+  Class_qn_map.fold
+    (fun (class_qn : Names.Class_qn.t) _ (acc : Names.Class_qn.t list) ->
+      if String.equal (Names.Class_qn.bare_name class_qn) bare_name then
+        class_qn :: acc
+      else acc)
+    t.methods_by_class defined
+  |> List.sort_uniq Names.Class_qn.compare
+
 (* The methods the class [class_qn] defines, not the ones it inherits. *)
 let methods_of_class (t : t) (class_qn : Names.Class_qn.t) : Func_info.t list =
   match Class_qn_map.find_opt class_qn t.methods_by_class with

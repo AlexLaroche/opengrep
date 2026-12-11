@@ -1,0 +1,14 @@
+rules:
+  - id: new-property-of-parameter-with-two-classes-of-that-name
+    languages: [js]
+    severity: ERROR
+    message: >
+      new env.Name(...) does not construct a class Name of the project when the
+      project has two classes of that name, one of them without methods.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1478,6 +1478,24 @@ let chain_head_binds_parameter_or_local (callee : G.expr) : bool =
     | None -> false)
   | _ -> false
 
+(* JS/TS: [new e.Name(...)], where [e] is a parameter or a local the
+   resolution does not type, constructs the class [Name] when the project
+   has one class of that name: a function given the classes to construct
+   in an object, [new env.Compiler()], constructs the classes the project
+   stores under these names. Fields, not values: the object is not
+   followed. *)
+let class_of_property_of_value ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
+    (ty : G.type_) : Names.Class_qn.t option =
+  match (lang, ty.G.t) with
+  | ( (Lang.Js | Lang.Ts),
+      G.TyExpr
+        ({ e = G.DotAccess (_, _, G.FN (G.Id ((name, _), _))); _ } as callee) )
+    when chain_head_binds_parameter_or_local callee -> (
+      match Func_lookup.classes_with_bare_name func_lookup name with
+      | [ (class_qn : Names.Class_qn.t) ] -> Some class_qn
+      | _ -> None)
+  | _ -> None
+
 let rec receiver_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     ~(type_state : Type_state.t)
     ~(caller_parent_path : IL.name option list) (receiver : G.expr)
@@ -1539,9 +1557,13 @@ let rec receiver_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
             (class_qn_of_type_name ~func_lookup ~caller_parent_path
                ~owner:(Some owner)))
       | _ -> None))
-  | G.New (_, (ty : G.type_), _, _) ->
-    Option.bind (declared_class_name_of_ty ty)
-      (class_qn_of_type_name ~func_lookup ~caller_parent_path ~owner:None)
+  | G.New (_, (ty : G.type_), _, _) -> (
+    match
+      Option.bind (declared_class_name_of_ty ty)
+        (class_qn_of_type_name ~func_lookup ~caller_parent_path ~owner:None)
+    with
+    | Some _ as resolved -> resolved
+    | None -> class_of_property_of_value ~lang ~func_lookup ty)
   | G.DotAccess (inner, _, G.FN (G.Id ((field_name, _), _))) ->
     Option.bind (of_receiver inner) (fun (owner : Names.Class_qn.t) ->
       Option.bind

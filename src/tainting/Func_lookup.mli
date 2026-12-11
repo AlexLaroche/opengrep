@@ -179,6 +179,9 @@ val with_inherited_overloads :
 (* The functions of the first class along the order that binds one of the
    names; with [merges_overloads], also every inherited overload
    ([with_inherited_overloads]). *)
+val classes_with_bare_name : t -> string -> Names.Class_qn.t list
+(** The classes of the project whose bare name is the given one. *)
+
 (* The methods the class defines, not the ones it inherits. *)
 val methods_of_class : t -> Names.Class_qn.t -> Func_info.t list
 
