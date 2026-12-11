@@ -1,0 +1,13 @@
+rules:
+  - id: factory-return-class-of-callee-file
+    languages: [js]
+    severity: ERROR
+    message: >
+      The class a factory returns binds in the factory's file, not in a caller that defines a class of the same identifier.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,13 @@
+rules:
+  - id: factory-return-via-namespace-import
+    languages: [js]
+    severity: ERROR
+    message: >
+      A method call on the value returned by a function of a namespace import resolves in the class that function returns.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

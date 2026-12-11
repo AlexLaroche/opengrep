@@ -1,0 +1,13 @@
+rules:
+  - id: factory-constructs-qualified-class-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      A factory that constructs a class of an imported module does not return the same-named class of its own file.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

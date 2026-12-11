@@ -327,6 +327,20 @@ let excludes_unique_method_guess (lang : Lang.t) (info : G.id_info) : bool =
   | None ->
       false
 
+let file_of_located_tok (tok : Tok.t) : string option =
+  if Tok.is_fake tok then None
+  else
+    try Some (Fpath.to_string (Tok.file_of_tok tok))
+    with Tok.NoTokenLocation _ -> None
+
+(* The file of the first located name of a parent path. *)
+let file_of_parent_path (parent_path : IL.name option list) : string option =
+  List.find_map
+    (fun (name : IL.name option) ->
+      Option.bind name (fun (name : IL.name) ->
+        file_of_located_tok (snd name.IL.ident)))
+    parent_path
+
 (* Bare-name narrowing of [all_funcs] is required for tractability. *)
 let rec identify_callee ~(lang : Lang.t)
     ?(all_funcs = [])
@@ -356,17 +370,7 @@ let rec identify_callee ~(lang : Lang.t)
     | _ -> None
   in
   let current_file_of_caller : string option =
-    let rec first_real_tok = function
-      | [] -> None
-      | None :: rest -> first_real_tok rest
-      | Some (n : IL.name) :: rest ->
-        let tok = snd n.IL.ident in
-        if Tok.is_fake tok then first_real_tok rest
-        else
-          (try Some (Fpath.to_string (Tok.file_of_tok tok))
-           with Tok.NoTokenLocation _ -> first_real_tok rest)
-    in
-    first_real_tok caller_parent_path
+    file_of_parent_path caller_parent_path
   in
   let func_def_file (f : func_info) : string option =
     try Some (Fpath.to_string (Tok.file_of_tok (snd f.fdef.G.fkind)))
@@ -1307,6 +1311,38 @@ let class_qn_in_module_of ~(func_lookup : Func_lookup.t)
     | Some (Func_lookup.Attr_module _)
     | None -> None)
 
+(* The class that an unqualified class name binds in the file it is written
+   in, when name resolution bound it at the top level of that file or left it
+   unresolved: there a class defined at the top level of the file binds its
+   identifier. A name bound to a parameter, a local or an import binds that
+   instead. *)
+let class_of_name_in_its_file ~(func_lookup : Func_lookup.t) (name : G.name)
+    : Names.Class_qn.t option =
+  match name with
+  | G.Id (((bare_name : string), (tok : Tok.t)), (id_info : G.id_info))
+    when (match !(id_info.G.id_resolved) with
+          | None
+          | Some (G.Global, _) -> true
+          | Some _ -> false) ->
+    Option.bind (file_of_located_tok tok) (fun (file : string) ->
+      Func_lookup.top_level_class_of_file func_lookup ~file bare_name)
+  | G.Id _
+  | G.IdQualified _ -> None
+
+(* An unqualified type name written in another file than the caller's, such
+   as one read off a callee's body, binds in the scope of that file. *)
+let class_of_name_written_elsewhere ~(func_lookup : Func_lookup.t)
+    ~(caller_parent_path : IL.name option list) (name : G.name)
+    : Names.Class_qn.t option =
+  match name with
+  | G.Id ((_, (tok : Tok.t)), _) -> (
+    match (file_of_located_tok tok, file_of_parent_path caller_parent_path) with
+    | Some (name_file : string), Some (caller_file : string)
+      when not (String.equal name_file caller_file) ->
+      class_of_name_in_its_file ~func_lookup name
+    | _ -> None)
+  | G.IdQualified _ -> None
+
 let class_qn_of_type_name ~(func_lookup : Func_lookup.t)
     ~(caller_parent_path : IL.name option list)
     ~(owner : Names.Class_qn.t option) (name : G.name)
@@ -1342,7 +1378,14 @@ let class_qn_of_type_name ~(func_lookup : Func_lookup.t)
                 (constant_in_nesting ~func_lookup ~caller_parent_path)
             with
             | Some _ as resolved -> resolved
-            | None -> class_in_scope ~func_lookup ~caller_parent_path bare_name)))
+            | None -> (
+              match
+                class_of_name_written_elsewhere ~func_lookup ~caller_parent_path
+                  name
+              with
+              | Some _ as resolved -> resolved
+              | None ->
+                class_in_scope ~func_lookup ~caller_parent_path bare_name))))
 
 let declared_class_name_of_ty (ty : G.type_) : G.name option =
   match Ty_bare_name.dotted_class_name_of_ty ty with
@@ -1358,6 +1401,82 @@ let return_type_class_qn ~(func_lookup : Func_lookup.t)
         Option.bind (declared_class_name_of_ty ty)
           (class_qn_of_type_name ~func_lookup ~caller_parent_path ~owner:None)))
     funcs
+
+(* The scope entries that the identifier of a call binds. A local variable
+   or a parameter binds only the definitions of the caller's own scope. *)
+let callee_name_entries ~(func_lookup : Func_lookup.t)
+    ~(caller_parent_path : IL.name option list) (id : string)
+    (id_info : G.id_info) : Func_lookup.scope_entry list =
+  let entries = entries_in_scope ~func_lookup ~caller_parent_path id in
+  match !(id_info.G.id_resolved) with
+  | Some ((G.LocalVar | G.Parameter), _) ->
+    List.filter
+      (fun (entry : Func_lookup.scope_entry) ->
+        equal_with_pos entry.Func_lookup.parent_path caller_parent_path)
+      entries
+  | Some _
+  | None -> entries
+
+(* The class a function returns when it declares no return type, is neither
+   async nor a generator (those return a promise or an iterator, and a
+   function that yields is a generator), and every [return] of it is a
+   [new C(...)] of one class [C]. [C] binds in the scope of the function's
+   file. *)
+let returned_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
+    (funcs : func_info list)
+    : Names.Class_qn.t option =
+  let returns_its_value (func : func_info) : bool =
+    let attrs =
+      func.fdef.G.fattrs
+      @ (match func.entity with
+         | Some (entity : G.entity) -> entity.G.attrs
+         | None -> [])
+    in
+    Option.is_none func.fdef.G.frettype
+    && not
+         (AST_generic_helpers.has_keyword_attr G.Async attrs
+         || AST_generic_helpers.has_keyword_attr G.Generator attrs
+         || Walker.yields ~is_yield_function:(Lang_config.is_yield_function lang)
+              func.fdef)
+  in
+  match funcs with
+  | [ (func : func_info) ] when returns_its_value func -> (
+    let constructed (returned : G.expr) : Names.Class_qn.t option =
+      match returned.G.e with
+      | G.New (_, (ty : G.type_), _, _) ->
+        Option.bind (declared_class_name_of_ty ty) (fun (name : G.name) ->
+          match class_qn_of_resolution ~func_lookup name with
+          | Some _ as resolved -> resolved
+          | None -> class_of_name_in_its_file ~func_lookup name)
+      | _ -> None
+    in
+    match Walker.returned_exprs func.fdef with
+    | [] -> None
+    | (returned : G.expr list) -> (
+      match List_.uniq_by (Option.equal Names.Class_qn.equal)
+              (List.map constructed returned) with
+      | [ Some (class_qn : Names.Class_qn.t) ] -> Some class_qn
+      | _ -> None))
+  | _ -> None
+
+(* The leftmost identifier of a dotted callee binds a parameter or a local:
+   the chain resolution binds a chain's head by its scope entries, not by that
+   binding, so the functions it gives are not the callee's. *)
+let chain_head_binds_parameter_or_local (callee : G.expr) : bool =
+  let rec head (expr : G.expr) : G.id_info option =
+    match expr.G.e with
+    | G.N (G.Id (_, (id_info : G.id_info))) -> Some id_info
+    | G.DotAccess (receiver, _, _) -> head receiver
+    | _ -> None
+  in
+  match callee.G.e with
+  | G.DotAccess (receiver, _, _) -> (
+    match Option.bind (head receiver) (fun (id_info : G.id_info) ->
+            !(id_info.G.id_resolved)) with
+    | Some ((G.Parameter | G.LocalVar), _) -> true
+    | Some _
+    | None -> false)
+  | _ -> false
 
 let rec receiver_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     ~(type_state : Type_state.t)
@@ -1383,18 +1502,32 @@ let rec receiver_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     ->
     class_constructed_by ~lang ~func_lookup ~caller_parent_path callee
   | G.Call (callee, _) -> (
-    match
+    let chain_target =
       Option.bind (dotted_chain_of_expr callee)
         (follow_chain ~func_lookup ~caller_parent_path ~position:Term_position)
+    in
+    let callee_functions () : func_info list =
+      match (chain_target, callee.G.e) with
+      | Some (Bound_functions (funcs : func_info list)), _ -> funcs
+      | None, G.N (G.Id ((callee_name, _), (callee_info : G.id_info))) ->
+        Func_lookup.functions_of_entries
+          (callee_name_entries ~func_lookup ~caller_parent_path callee_name
+             callee_info)
+      | _ -> []
+    in
+    match
+      match chain_target with
+      | Some (Bound_class (class_qn : Names.Class_qn.t)) -> Some class_qn
+      | Some (Bound_functions _ | Bound_object _ | Bound_module _)
+      | None -> (
+        let (funcs : func_info list) = callee_functions () in
+        match return_type_class_qn ~func_lookup ~caller_parent_path funcs with
+        | Some _ as declared -> declared
+        | None ->
+          if chain_head_binds_parameter_or_local callee then None
+          else returned_class_qn ~lang ~func_lookup funcs)
     with
-    | Some (Bound_class (class_qn : Names.Class_qn.t)) -> Some class_qn
-    | Some (Bound_functions (funcs : func_info list))
-      when Option.is_some
-             (return_type_class_qn ~func_lookup ~caller_parent_path funcs) ->
-      return_type_class_qn ~func_lookup ~caller_parent_path funcs
-    | Some (Bound_functions _)
-    | Some (Bound_object _)
-    | Some (Bound_module _)
+    | Some _ as returned -> returned
     | None -> (
       match callee.G.e with
       | G.DotAccess (inner, _, G.FN (G.Id ((method_name, _), _))) ->
@@ -1527,15 +1660,8 @@ let identify_callee_interfile ~(lang : Lang.t)
              ~receiver:Func_lookup.On_any after_self
              (fun _ -> [ fst method_il.IL.ident ])))
     | _ -> None)
-  | G.N (G.Id ((id, _), id_info)) -> (
-    match !(id_info.G.id_resolved) with
-    | Some ((G.LocalVar | G.Parameter), _) ->
-      of_entries
-        (List.filter
-           (fun (entry : Func_lookup.scope_entry) ->
-             equal_with_pos entry.Func_lookup.parent_path caller_parent_path)
-           (entries_in_scope ~func_lookup ~caller_parent_path id))
-    | _ -> of_bare_name id)
+  | G.N (G.Id ((id, _), id_info)) ->
+    of_entries (callee_name_entries ~func_lookup ~caller_parent_path id id_info)
   | G.N (G.IdQualified
            { name_last = ((id, _), _typeargs); name_middle = None;
              name_top = None; _ }) -> of_bare_name id

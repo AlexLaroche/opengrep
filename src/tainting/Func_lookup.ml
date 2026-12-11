@@ -567,6 +567,39 @@ let module_qn_of_file t file =
   | Some idx -> Hashtbl.find_opt idx file
   | None -> None
 
+let top_level_class_of_file (t : t) ~(file : string) (bare_name : string)
+    : Names.Class_qn.t option =
+  match module_qn_of_file t file with
+  | None -> None
+  | Some (module_qn : Names.Module_qn.t) -> (
+    match module_attribute t module_qn bare_name with
+    | Some (Attr_class (class_qn : Names.Class_qn.t))
+    | Some (Attr_class_with_companion (class_qn, _)) -> Some class_qn
+    | Some (Attr_functions _)
+    | Some (Attr_module _) -> None
+    | None -> (
+      match Common.SMap.find_opt bare_name t.class_qn_by_definition with
+      | None -> None
+      | Some (classes : (Function_id.t * Names.Class_qn.t) list) -> (
+        let normalized_file = Fpath.normalize (Fpath.v file) in
+        let top_level =
+          List.filter_map
+            (fun ((id : Function_id.t), (class_qn : Names.Class_qn.t)) ->
+              match
+                (Function_id.file_of id, Names.Class_qn.split_last class_qn)
+              with
+              | Some (defined_in : Fpath.t), Some ((parent : Names.Class_qn.t), _)
+                when Fpath.equal defined_in normalized_file
+                     && String.equal (Names.Class_qn.to_string parent)
+                          (Names.Module_qn.to_string module_qn) ->
+                Some class_qn
+              | _ -> None)
+            classes
+        in
+        match top_level with
+        | [ (class_qn : Names.Class_qn.t) ] -> Some class_qn
+        | _ -> None)))
+
 let imports_indexed t =
   Option.is_some t.alias_to_module_qn
   && Option.is_some t.funcs_by_module_qn

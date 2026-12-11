@@ -199,12 +199,7 @@ let augment_return_types_from_bodies
     (all_funcs : FA.func_info list) : Type_state.t =
   let collect_return_exprs (func : FA.func_info) : G.expr list =
     Nonfatal.catch ?on:(func_def_file func |> Option.map Fpath.v) ~default:[]
-      (fun () ->
-      let body_stmt = AST_generic_helpers.funcbody_to_stmt func.FA.fdef.G.fbody in
-      Walker.fold_stmts_in_stmt ~skip_nested_fdefs:true (fun acc stmt ->
-        match stmt.G.s with
-        | G.Return (_, Some expr, _) -> expr :: acc
-        | _ -> acc) [] body_stmt)
+      (fun () -> Walker.returned_exprs func.FA.fdef)
   in
   let bare_fn_name (func : FA.func_info) =
     Option.map (fun name -> fst name.IL.ident) (Func_info.bare_name func.FA.fn_id)

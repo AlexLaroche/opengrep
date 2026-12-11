@@ -145,3 +145,32 @@ let walk_file ~(lang : Lang.t) (ast : G.program) : Observation.t list =
   in
   let class_defs = walk_class_like_defs ast in
   func_defs @ class_defs
+
+let returned_exprs (fdef : G.function_definition) : G.expr list =
+  fold_stmts_in_stmt ~skip_nested_fdefs:true
+    (fun (returned : G.expr list) (stmt : G.stmt) ->
+      match stmt.G.s with
+      | G.Return (_, Some (value : G.expr), _) -> value :: returned
+      | _ -> returned)
+    [] (AST_generic_helpers.funcbody_to_stmt fdef.G.fbody)
+
+let yields ~(is_yield_function : string -> bool)
+    (fdef : G.function_definition) : bool =
+  let found = ref false in
+  let visitor =
+    object
+      inherit [_] G.iter_no_id_info as super
+
+      method! visit_expr env (expr : G.expr) =
+        match expr.G.e with
+        | G.Yield _ -> found := true
+        | G.Call ({ G.e = G.N (G.Id (((callee_name : string), _), _)); _ }, _)
+          when is_yield_function callee_name ->
+          found := true
+        | _ -> super#visit_expr env expr
+
+      method! visit_function_definition _env _nested = ()
+    end
+  in
+  visitor#visit_stmt () (AST_generic_helpers.funcbody_to_stmt fdef.G.fbody);
+  !found

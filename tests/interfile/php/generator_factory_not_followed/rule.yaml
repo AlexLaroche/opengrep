@@ -1,0 +1,13 @@
+rules:
+  - id: generator-factory-not-followed
+    languages: [php]
+    severity: ERROR
+    message: >
+      A function that yields returns a generator, not the class it constructs.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

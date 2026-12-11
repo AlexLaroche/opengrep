@@ -214,7 +214,14 @@ memory limit and timeout stay sound).  For each file the task calls
    `Lang_config.bound_function_methods` such as `f.bind(receiver)` in
    JS/TS), resolves to the referenced function.  The value resolves in
    the scope of the extracted function, outside the memo, because the
-   memo key is the callee text.
+   memo key is the callee text.  A method call on a call result,
+   `f().m()`, resolves in the class `f` declares as its return type.
+   Without a declared type, it resolves in `C` when `f` is neither
+   async nor a generator and every `return` of `f` is a `new C(...)`
+   of one class.  An unqualified class name written in another file
+   than the caller's, that the module of its owning class and the
+   caller's enclosing classes do not bind, binds in the scope of the
+   file it is written in.
 
    The per-file `Type_state` handed to `extract_calls` is itself
    narrowed by import origin: an imported class's methods are

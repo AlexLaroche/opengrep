@@ -163,6 +163,14 @@ val is_known_module : t -> Names.Module_qn.t -> bool
 
 val class_qn_of_definition : t -> IL.name -> Names.Class_qn.t option
 
+(* The class that the given simple identifier binds at the top level of the
+   file's module: the module's attribute, else the one class of that
+   identifier that the file itself defines in the module. For a language
+   whose module is a package, the attribute can be a class of a sibling
+   file of the package. *)
+val top_level_class_of_file :
+  t -> file:string -> string -> Names.Class_qn.t option
+
 (* [nearer] and the functions of [farther] whose arity no function of
    [nearer] has: the overloads that a class inherits beside its own. *)
 val with_inherited_overloads :

@@ -1,0 +1,13 @@
+rules:
+  - id: async-factory-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      An async function returns a promise, not the class it constructs.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

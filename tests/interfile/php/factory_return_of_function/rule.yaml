@@ -1,0 +1,13 @@
+rules:
+  - id: factory-return-of-function
+    languages: [php]
+    severity: ERROR
+    message: >
+      A method call on the value returned by a function resolves in the class that function constructs.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

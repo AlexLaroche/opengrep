@@ -1,0 +1,13 @@
+rules:
+  - id: factory-constructs-parameter-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      A factory that constructs the class passed as a parameter does not return the top-level class of the same identifier.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

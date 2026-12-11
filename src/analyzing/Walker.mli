@@ -73,3 +73,13 @@ val fold_exprs_in_fdef :
   ?skip_nested_fdefs:bool ->
   ?skip_nested_fdef:(G.function_definition -> bool) ->
   ('acc -> G.expr -> 'acc) -> 'acc -> G.function_definition -> 'acc
+
+(* The operands of the [return] statements of a function, outside its
+   nested function definitions. *)
+val returned_exprs : G.function_definition -> G.expr list
+
+(* Whether the body of a function, outside its nested function definitions,
+   contains a [yield], or a call of a name that [is_yield_function] holds
+   for, which stands for [yield] in a language that represents it as a call. *)
+val yields :
+  is_yield_function:(string -> bool) -> G.function_definition -> bool

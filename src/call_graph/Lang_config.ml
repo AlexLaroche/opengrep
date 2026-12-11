@@ -586,6 +586,18 @@ let construction_method (lang : Lang.t) : string option =
   | Bare_call
   | New_keyword -> None
 
+(* Whether a called name stands for [yield] where the generic AST represents
+   it as a call: a function that calls one is a generator. PHP keywords are
+   case-insensitive, and the tree-sitter PHP parser keeps the case of the
+   source text in the name it builds for [yield]. *)
+let is_yield_function (lang : Lang.t) (callee_name : string) : bool =
+  match lang with
+  | Lang.Php ->
+    List.exists
+      (String.equal (String.lowercase_ascii callee_name))
+      [ "!builtin!yield"; "!builtin!yield_from" ]
+  | _ -> false
+
 (* Methods of a function object that return a bound function: a function
    that calls the receiver function with the first argument of the method
    call as its [this] and the remaining arguments prepended to its own
