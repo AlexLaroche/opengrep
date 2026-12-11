@@ -1,0 +1,13 @@
+rules:
+  - id: prototype-default-export-is-class
+    languages: [js]
+    severity: ERROR
+    message: >
+      A default-exported constructor function with prototype members is a class.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

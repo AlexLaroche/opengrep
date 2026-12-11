@@ -1,0 +1,13 @@
+rules:
+  - id: prototype-assigned-twice-stays-function
+    languages: [js]
+    severity: ERROR
+    message: >
+      A function whose prototype is assigned two objects stays a function, as the second object replaces the first.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

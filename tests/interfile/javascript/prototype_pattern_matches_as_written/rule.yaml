@@ -1,0 +1,17 @@
+rules:
+  - id: prototype-pattern-matches-as-written
+    languages: [js]
+    severity: ERROR
+    message: >
+      The patterns of a rule match the prototype form as written, while the
+      analysis sees the methods of the class it makes.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: |
+              $C.prototype.$M = function (...) { ... }
+          - pattern: emit(...)

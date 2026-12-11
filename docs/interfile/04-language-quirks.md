@@ -368,6 +368,63 @@ per-file `funcs_by_name` visibility filter both treat `Func_def`,
 `Class_def`, and `Var_def` (with a lambda RHS) uniformly via the
 `Walker.Observation.t` variant.
 
+### Prototype classes
+
+```javascript
+export function CodeGen(srcFile) { this.source = []; }
+CodeGen.prototype = {
+  push: function (line) { this.source.push(line); },
+  merge: function () { return this.source.join(""); },
+};
+CodeGen.prototype.wrap = function (chunk) { ... };
+```
+
+The interfile analysis sees such a function as the ES class it stands
+for (`Js_prototype_classes`, applied after parsing in
+`Project_index` and `Interfile_dispatch.parse_file`). The function
+becomes the constructor, the members of the object assigned to its
+prototype and the functions assigned to `X.prototype.m` become methods
+sharing `this`, and the statements that made the class are removed.
+`this.m()` in a method then calls another method, and `new X().m()`
+calls `m`
+(`tests/interfile/javascript/prototype_object_methods_share_this/`,
+`prototype_member_assignment_is_method/`).
+
+The rewrite applies only when the function is declared once at the
+top level of the file. The top level of the same file must assign
+the function's prototype at most one object literal, plus any
+members. Those assignments must follow the function with nothing
+between them but an export
+(`prototype_class_keeps_top_level_code_between/`). The file must
+neither call the function without `new` (`X(a)`) nor test
+`this instanceof X`, the guard of a function meant to be called
+that way. A call of an ES class without `new` does not resolve
+(`prototype_function_called_without_new_stays_function/`).
+
+Inheritance through the prototype (`Object.create`, `new Y()`,
+`util.inherits`) is not modelled. The rule's patterns match the file
+as written (`Js_prototype_classes.as_written`), so a pattern of the
+prototype form still matches (`prototype_pattern_matches_as_written/`).
+
+### `new env.Name()`
+
+```javascript
+export function precompile(input, options, env) {
+  return new env.Compiler().compile(input, options);
+}
+```
+
+`new e.Name(...)` constructs the class `Name` when `e` is a parameter
+or a local whose type the resolution does not know and the project has
+exactly one class of that name
+(`Callee_resolution.class_of_property_of_value`;
+`tests/interfile/javascript/new_property_of_parameter_constructs_unique_class/`,
+`new_property_of_parameter_with_two_classes_of_that_name/`). This
+binds a field to the classes of its name, not to the values stored in
+it, so it can bind a class the object does not hold. The rule
+applies only to the receiver of a call, `new env.Compiler().compile()`,
+not to a variable assigned the new object.
+
 ## Rust
 
 ### `impl Foo { fn bar() }`

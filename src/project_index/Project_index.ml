@@ -1174,6 +1174,8 @@ let run_pipeline (caps : < Cap.fork >)
     let { Parsing_result2.ast; skipped_tokens; _ } =
       Parse_target.parse_and_resolve_name lang file
     in
+    (* as in [Interfile_dispatch.parse_file], which analyses the functions *)
+    let ast = Js_prototype_classes.classes_of_prototypes lang ast in
     let mp =
       Module_paths.module_qn_of_file ~cfg ~go_modules ~rust_crates
         ~project_root ~ast:(Some ast) file

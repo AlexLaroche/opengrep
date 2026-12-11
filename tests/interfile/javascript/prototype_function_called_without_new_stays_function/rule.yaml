@@ -1,0 +1,12 @@
+rules:
+  - id: prototype-function-called-without-new-stays-function
+    languages: [js]
+    severity: ERROR
+    message: A constructor function the file calls without new stays a function, and the call resolves to it.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

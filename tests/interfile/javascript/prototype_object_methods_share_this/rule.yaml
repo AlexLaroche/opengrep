@@ -1,0 +1,12 @@
+rules:
+  - id: prototype-object-methods-share-this
+    languages: [js]
+    severity: ERROR
+    message: The methods of an object assigned to X.prototype are methods of class X; they share this with each other and with the function X.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

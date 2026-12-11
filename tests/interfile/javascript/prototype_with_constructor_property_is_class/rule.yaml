@@ -1,0 +1,14 @@
+rules:
+  - id: prototype-with-constructor-property-is-class
+    languages: [js]
+    severity: ERROR
+    message: >
+      An object assigned to a prototype with a constructor property, which
+      names the function itself, still makes a class whose methods share this.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

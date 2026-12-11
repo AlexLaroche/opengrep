@@ -1,0 +1,12 @@
+rules:
+  - id: prototype-member-assignment-is-method
+    languages: [js]
+    severity: ERROR
+    message: A function assigned to X.prototype.m is method m of class X, and this.m() in another method calls it.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

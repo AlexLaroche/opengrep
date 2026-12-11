@@ -35,7 +35,8 @@ let parse_file (lang : Lang.t) (file : Fpath.t)
   let { Parsing_result2.ast; skipped_tokens; _ } =
     Parse_target.parse_and_resolve_name lang file
   in
-  (ast, skipped_tokens)
+  (* as in [Project_index], which builds the graph of these functions *)
+  (Js_prototype_classes.classes_of_prototypes lang ast, skipped_tokens)
 
 type file_env = {
   ast : G.program;
@@ -285,7 +286,10 @@ let extract_specs_for_rule
               (Match_taint_spec.xtarget_of_file
                  ~lazy_linecol:
                    (lazy (Pos.full_converters_large target.abs_path))
-                 target.abs_path (ast, []) rule)
+                 target.abs_path
+                 (* the rule's patterns match the program as written *)
+                 (Js_prototype_classes.as_written ast, [])
+                 rule)
               rule
           with
           | exception exn ->
