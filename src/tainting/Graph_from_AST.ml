@@ -288,11 +288,27 @@ let identify_call_target ~(lang : Lang.t) ~(final_bindings : G.SId.t list)
   | None -> identify_callee_cached ~call_arity callee
 
 (* JS/TS: a call of a method of [this] whose name is computed,
-   [this[e](...)], [this[e].call(t, ...)] or [this[e].apply(t, args)], may
-   call any method the class of [this] defines. The edges are anchored at the
+   [this[e](...)], [this[e].call(t, ...)] or [this[e].apply(t, args)], in the
+   method, may call any other method the class of [this] defines:
+   a table of methods called by name does not hold the method that calls
+   them, and a candidate calling itself would make the caller recursive.
+   The edges are anchored at the
    name of [call] or [apply], or at the last name of [e] ([name],
    [op.name]), whose [id_resolved_alternatives] receives the methods: the
    taint engine reads the callees there. *)
+(* Whether the function [outer] is, or encloses, the function at [path]:
+   the calls of a function nested in a method, an arrow say, are calls of
+   the method. *)
+let encloses (outer : fn_id) (path : fn_id) : bool =
+  let rec prefix (a : fn_id) (b : fn_id) : bool =
+    match (a, b) with
+    | [], _ -> true
+    | x :: a', y :: b' ->
+        Func_info.equal_fn_id [ x ] [ y ] && prefix a' b'
+    | _ :: _, [] -> false
+  in
+  prefix outer path
+
 let computed_this_method_edges ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     ~(caller_parent_path : IL.name option list) (callee : G.expr)
     : (fn_id * Tok.t) list =
@@ -321,6 +337,8 @@ let computed_this_method_edges ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
       let methods =
         Func_lookup.methods_of_class func_lookup class_qn
         |> List.filter (fun (func : Func_info.t) ->
+               not (encloses func.Func_info.fn_id caller_parent_path)
+               &&
                match Func_info.as_method func.Func_info.fn_id with
                | Some (_, meth) ->
                  not (String.equal (fst meth.IL.ident) "constructor")

@@ -1,0 +1,15 @@
+rules:
+  - id: computed-this-method-does-not-call-itself
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call of a computed method of this, in a method, calls the other
+      methods of the class: a table of methods called by name does not hold
+      the method that calls them.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
