@@ -1164,8 +1164,11 @@ let lookup_signature env fun_exp arity =
 let lambdas_used_in_node lambdas node =
   LV.rlvals_of_node node.IL.n |> List_.filter_map (LV.lval_is_lambda lambdas)
 
+(* A lambda of [fun_cfg] used only in the body of another lambda is not
+   used here: that body is analysed with its own lambdas, which do not
+   include it, so the lambda is analysed where it is defined. *)
 let lambdas_used_in_cfg fun_cfg =
-  fun_cfg |> LV.reachable_nodes
+  CFG.reachable_nodes fun_cfg.IL.cfg
   |> Seq.fold_left
        (fun used_lambdas_acc node ->
          let lambdas_in_node =
