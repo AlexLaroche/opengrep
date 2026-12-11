@@ -1,0 +1,14 @@
+rules:
+  - id: self-method-reads-field-of-self
+    languages: [python]
+    severity: ERROR
+    message: >
+      A field of self that a method called as self.m() reads is the field of
+      the caller's self.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,14 @@
+rules:
+  - id: this-method-passes-field-to-callback
+    languages: [js]
+    severity: ERROR
+    message: >
+      A field of this that a method of this passes to a callback is the field
+      of the caller's this.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1518,9 +1518,9 @@ let instantiate_lval_using_actual_exps ~(lang : Lang.t) ~(max_offset : int)
               (* fun_exp = `obj.method(...)`, given lval = `this.x`
                  the instantiated l-value is `obj.x` *)
               Some (obj, cap_offset ~max:max_offset tlval.offset, snd obj.ident)
-          | VarSpecial (This, _), [], Ofld var :: offset ->
-              (* fun_exp = `this.method(...)`, given lval = `this.x.y.z`
-                 the instantiated l-value is `x.y.z`. *)
+          | VarSpecial ((This | Self), _), [], Ofld var :: offset ->
+              (* fun_exp = `this.method(...)` or `self.method(...)`, given
+                 lval = `this.x.y.z` the instantiated l-value is `x.y.z`. *)
               Some (var, cap_offset ~max:max_offset offset, snd method_.ident)
           | __else__ ->
               (* fun_exp = `this.obj.method(...)` (e.g.), given lval = `this.x.y`
@@ -1584,10 +1584,19 @@ let fix_lval_taints_if_global_or_a_field_of_this_class (fun_exp : IL.exp)
     (lval : T.lval) lval_taints =
   let is_method_in_this_class =
     match fun_exp with
-    | { e = Fetch { base = Var _method; rev_offset = [] }; _ } ->
+    | { e = Fetch { base = Var _method; rev_offset = [] }; _ }
+    | {
+        e =
+          Fetch
+            {
+              base = VarSpecial ((This | Self), _);
+              rev_offset = [ { o = Dot _method; _ } ];
+            };
+        _;
+      } ->
         (* We're calling a `method` on the same instance of the caller,
-           so `this.x` in the taint signature of the callee corresponds to
-           `this.x` in the caller. *)
+           as `method(...)` or `this.method(...)`, so `this.x` in the taint
+           signature of the callee corresponds to `this.x` in the caller. *)
         true
     | __else__ -> false
   in
@@ -1698,17 +1707,18 @@ let instantiate_lval ~(lang : Lang.t) ~(max_offset : int)
             instantiate_lval_using_actual_exps ~lang ~max_offset fun_exp
               actual_exp_of_param sig_lval
           in
-          let lval_taints, shape =
-            match Lval_env.find_poly ~lang lval_env var offset with
-            | None -> (Taints.empty, Bot)
-            | Some (taints, shape) -> (taints, shape)
-          in
-          let lval_taints =
-            lval_taints
-            |> fix_lval_taints_if_global_or_a_field_of_this_class fun_exp
-                 sig_lval
-          in
-          Some (lval_taints, shape))
+          match Lval_env.find_poly ~lang lval_env var offset with
+          | Some (taints, shape) ->
+              (* The caller has the l-value, clean included: a field of this
+                 it assigned a constant is not the field it had on entry. *)
+              Some (taints, shape)
+          | None ->
+              let lval_taints =
+                Taints.empty
+                |> fix_lval_taints_if_global_or_a_field_of_this_class fun_exp
+                     sig_lval
+              in
+              Some (lval_taints, Bot))
 
 (* The enclosing parameter that a [BArg]-origin taint forwards, if any.
  * Shared by [enclosing_param_of_exp] and [outer_actuals_for_callback]. *)
