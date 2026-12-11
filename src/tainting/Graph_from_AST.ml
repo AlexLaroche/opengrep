@@ -287,6 +287,53 @@ let identify_call_target ~(lang : Lang.t) ~(final_bindings : G.SId.t list)
     Some fn_id
   | None -> identify_callee_cached ~call_arity callee
 
+(* JS/TS: a call of a method of [this] whose name is computed,
+   [this[e](...)], [this[e].call(t, ...)] or [this[e].apply(t, args)], may
+   call any method the class of [this] defines. The edges are anchored at the
+   name of [call] or [apply], or at the last name of [e] ([name],
+   [op.name]), whose [id_resolved_alternatives] receives the methods: the
+   taint engine reads the callees there. *)
+let computed_this_method_edges ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
+    ~(caller_parent_path : IL.name option list) (callee : G.expr)
+    : (fn_id * Tok.t) list =
+  let site =
+    match (lang, callee.G.e) with
+    | ( (Lang.Js | Lang.Ts),
+        G.ArrayAccess ({ e = G.IdSpecial (G.This, _); _ }, (_, index, _)) ) -> (
+        match index.G.e with
+        | G.N (G.Id ((_, tok), id_info))
+        | G.DotAccess (_, _, G.FN (G.Id ((_, tok), id_info))) ->
+          Some (tok, id_info)
+        | _ -> None)
+    | ( (Lang.Js | Lang.Ts),
+        G.DotAccess
+          ( { e = G.ArrayAccess ({ e = G.IdSpecial (G.This, _); _ }, _); _ },
+            _,
+            G.FN (G.Id ((("call" | "apply"), tok), id_info)) ) ) ->
+      Some (tok, id_info)
+    | _ -> None
+  in
+  match (site, caller_parent_path) with
+  | Some (tok, id_info), Some cls :: _ -> (
+    match Func_lookup.class_qn_of_definition func_lookup cls with
+    | None -> []
+    | Some (class_qn : Names.Class_qn.t) ->
+      let methods =
+        Func_lookup.methods_of_class func_lookup class_qn
+        |> List.filter (fun (func : Func_info.t) ->
+               match Func_info.as_method func.Func_info.fn_id with
+               | Some (_, meth) ->
+                 not (String.equal (fst meth.IL.ident) "constructor")
+               | None -> true)
+      in
+      id_info.G.id_resolved_alternatives :=
+        List.filter_map
+          (fun (func : Func_info.t) ->
+            resolved_name_of_fn_id func.Func_info.fn_id)
+          methods;
+      List.map (fun (func : Func_info.t) -> (func.Func_info.fn_id, tok)) methods)
+  | _ -> []
+
 let extract_calls ~(lang : Lang.t)
     ~(identify_callee : Callee_resolution.call_site_resolver)
     ~(identify_callback : Callback_extraction.callback_site_resolver)
@@ -471,6 +518,11 @@ let extract_calls ~(lang : Lang.t)
                   | Some fn_id -> (fn_id, method_tok) :: calls
                   | None -> calls)
                | _ -> calls)
+          in
+          let calls =
+            computed_this_method_edges ~lang ~func_lookup ~caller_parent_path
+              call_callee
+            @ calls
           in
           let calls = List.fold_left unresolved_arg_call calls call_args_list in
           (calls, callbacks)

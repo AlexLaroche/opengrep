@@ -2255,7 +2255,156 @@ let resolve_preserved_to_sink_in_call env ~callee ~arg ~arg_offset
    2) Are there any effects that occur within the function due to taints being
       input into the function body, from the calling context?
 *)
-let check_function_call env fun_exp args
+(* The result of a call of [fun_exp] whose signature is [fun_sig]. *)
+let apply_signature env fun_exp args
+    (args_taints : (Taints.t * S.shape) argument list) (fun_sig : Signature.t) :
+    (Taints.t * S.shape * Lval_env.t) option =
+  Log.debug (fun m ->
+      m "SIG_FOUND: %s -> %s"
+        (Display_IL.string_of_exp fun_exp)
+        (Signature.show fun_sig));
+  (* Callback lookup in both modes; effects-explosion hazard contained by [Sig_inst.preserve_effect]. *)
+  let invoke_inst () =
+    Sig_inst.instantiate_function_signature ~lang:env.taint_inst.lang
+      ~max_offset:(poly_offset_bound env fun_exp)
+      ~outer_params:env.func.il_params env.lval_env fun_sig
+      ~callee:fun_exp ~args:(Some args) args_taints
+      ~lookup_sig:(lookup_signature env) ()
+  in
+  let* call_effects = invoke_inst () in
+  Log.debug (fun m ->
+      m "INSTANTIATE_SIG: %s returned %d call_effects"
+        (Display_IL.string_of_exp fun_exp)
+        (List.length call_effects));
+  List.iteri (fun i eff ->
+    match eff with
+    | Sig_inst.ToReturn { data_taints; _ } ->
+        Log.debug (fun m ->
+            m "INSTANTIATE_SIG: Effect[%d] ToReturn with %d taints: %s"
+              i
+              (Taint.Taint_set.cardinal data_taints)
+              (Taint.show_taints data_taints))
+    | Sig_inst.ToSink { taints_with_precondition = (taints, _); _ } ->
+        Log.debug (fun m ->
+            m "INSTANTIATE_SIG: Effect[%d] ToSink with %d taint items"
+              i
+              (List.length taints))
+    | Sig_inst.ToLval { taints; _ } ->
+        Log.debug (fun m ->
+            m "INSTANTIATE_SIG: Effect[%d] ToLval with %d taints"
+              i
+              (Taint.Taint_set.cardinal taints))
+    | Sig_inst.ToLvalThis { taints; _ } ->
+        Log.debug (fun m ->
+            m "INSTANTIATE_SIG: Effect[%d] ToLvalThis with %d taints"
+              i
+              (Taint.Taint_set.cardinal taints))
+    | Sig_inst.ToSinkInCall { args_taints; arg; arg_offset; _ } ->
+        Log.debug (fun m ->
+            m "INSTANTIATE_SIG: Effect[%d] ToSinkInCall arg=%s offset=%s args=%s"
+              i (T.show_arg arg) (T.show_offset_list arg_offset)
+              (Effect.show_args_taints args_taints))
+  ) call_effects;
+  Some
+    (call_effects
+    |> List.fold_left
+         (fun (taints_acc, shape_acc, lval_env)
+              (call_effect : Sig_inst.call_effect) ->
+           match call_effect with
+           | ToSink
+               {
+                 taints_with_precondition = incoming_taints, requires;
+                 sink;
+                 guards = rebound_guards;
+                 _;
+               } ->
+               (* Call effects_of_tainted_sink to get proper taint traces, then fix the requires condition *)
+               let sink_effects =
+                 effects_of_tainted_sink env incoming_taints sink
+               in
+               let corrected_sink_effects =
+                 sink_effects
+                 |> List.map (function
+                      | Effect.ToSink eff ->
+                          Effect.ToSink
+                            {
+                              eff with
+                              taints_with_precondition =
+                                (fst eff.taints_with_precondition, requires);
+                              guards =
+                                Effect_guard.compose_and eff.guards
+                                  rebound_guards;
+                            }
+                      | other -> other)
+               in
+               record_effects env corrected_sink_effects;
+               (taints_acc, shape_acc, lval_env)
+           | ToReturn
+               {
+                 data_taints = taints;
+                 data_shape = shape;
+                 control_taints;
+                 guards = inner_guards;
+                 _;
+               } ->
+               (* Conjoin the callee's rebound guard onto each per-taint
+                * bundle. The bundles travel with the value through the
+                * outer's storage; at outer's later emission sites
+                * ([effects_of_tainted_return], [record_effects],
+                * [effects_from_arg_updates_at_exit]) one effect emerges
+                * per bundle, each carrying its own guard. Fan-in of
+                * disjoint inner branches is preserved as separate
+                * bundles in [Taint_set] and fused via [compose_or] at
+                * joins — the smart-constructor complement rule then
+                * folds [G or not G] to [top]. *)
+               let taints = Taints.conjoin_guard inner_guards taints in
+               (* One ToReturn per return statement: fold them as the
+                * join of the returned values, so a Clean field of one
+                * does not hide the whole taint of another. *)
+               let (S.Cell (xtaint, shape)) =
+                 Shape.unify_cell ~lang:env.taint_inst.lang
+                   (S.Cell (Xtaint.of_taints taints, shape))
+                   (S.Cell (Xtaint.of_taints taints_acc, shape_acc))
+               in
+               ( Xtaint.to_taints xtaint,
+                 shape,
+                 Lval_env.add_control_taints lval_env control_taints )
+           | ToLval { taints; var; offset; guards } ->
+               if not (is_own_param env var) then
+                 record_effects env
+                   [ Effect.ToLval
+                       { taints;
+                         lval = { base = Taint.BGlob var; offset };
+                         guards } ];
+               (* The written taints carry the (possibly deferred) guard
+                * into the environment, so a later sink sees it as the
+                * item guard. *)
+               let taints = Taints.conjoin_guard guards taints in
+               ( taints_acc,
+                 shape_acc,
+                 lval_env
+                 |> Lval_env.add env.taint_inst.lang var offset taints )
+           | ToLvalThis { taints; offset; guards } ->
+               record_this_field_write env taints offset guards;
+               (* Mirror the sibling [ToLval] arm's local write. *)
+               let taints = Taints.conjoin_guard guards taints in
+               ( taints_acc,
+                 shape_acc,
+                 add_this_field_to_lval_env env lval_env offset taints )
+           | ToSinkInCall
+               {
+                 callee;
+                 arg;
+                 arg_offset;
+                 args_taints;
+                 guards = rebound_guards;
+               } ->
+               resolve_preserved_to_sink_in_call env ~callee ~arg
+                 ~arg_offset ~args_taints ~rebound_guards
+                 (taints_acc, shape_acc, lval_env))
+         (Taints.empty, Bot, env.lval_env))
+
+let check_function_call_by_lookup env fun_exp args
     (args_taints : (Taints.t * S.shape) argument list) () :
     (Taints.t * S.shape * Lval_env.t) option =
   let arity = List.length args in
@@ -2333,156 +2482,150 @@ let check_function_call env fun_exp args
     else None
   in
   match sig_result with
-  | Some fun_sig ->
-      Log.debug (fun m ->
-          m "SIG_FOUND: %s -> %s"
-            (Display_IL.string_of_exp fun_exp)
-            (Signature.show fun_sig));
-      (* Callback lookup in both modes; effects-explosion hazard contained by [Sig_inst.preserve_effect]. *)
-      let invoke_inst () =
-        Sig_inst.instantiate_function_signature ~lang:env.taint_inst.lang
-          ~max_offset:(poly_offset_bound env fun_exp)
-          ~outer_params:env.func.il_params env.lval_env fun_sig
-          ~callee:fun_exp ~args:(Some args) args_taints
-          ~lookup_sig:(lookup_signature env) ()
-      in
-      let* call_effects = invoke_inst () in
-      Log.debug (fun m ->
-          m "INSTANTIATE_SIG: %s returned %d call_effects"
-            (Display_IL.string_of_exp fun_exp)
-            (List.length call_effects));
-      List.iteri (fun i eff ->
-        match eff with
-        | Sig_inst.ToReturn { data_taints; _ } ->
-            Log.debug (fun m ->
-                m "INSTANTIATE_SIG: Effect[%d] ToReturn with %d taints: %s"
-                  i
-                  (Taint.Taint_set.cardinal data_taints)
-                  (Taint.show_taints data_taints))
-        | Sig_inst.ToSink { taints_with_precondition = (taints, _); _ } ->
-            Log.debug (fun m ->
-                m "INSTANTIATE_SIG: Effect[%d] ToSink with %d taint items"
-                  i
-                  (List.length taints))
-        | Sig_inst.ToLval { taints; _ } ->
-            Log.debug (fun m ->
-                m "INSTANTIATE_SIG: Effect[%d] ToLval with %d taints"
-                  i
-                  (Taint.Taint_set.cardinal taints))
-        | Sig_inst.ToLvalThis { taints; _ } ->
-            Log.debug (fun m ->
-                m "INSTANTIATE_SIG: Effect[%d] ToLvalThis with %d taints"
-                  i
-                  (Taint.Taint_set.cardinal taints))
-        | Sig_inst.ToSinkInCall { args_taints; arg; arg_offset; _ } ->
-            Log.debug (fun m ->
-                m "INSTANTIATE_SIG: Effect[%d] ToSinkInCall arg=%s offset=%s args=%s"
-                  i (T.show_arg arg) (T.show_offset_list arg_offset)
-                  (Effect.show_args_taints args_taints))
-      ) call_effects;
-      Some
-        (call_effects
-        |> List.fold_left
-             (fun (taints_acc, shape_acc, lval_env)
-                  (call_effect : Sig_inst.call_effect) ->
-               match call_effect with
-               | ToSink
-                   {
-                     taints_with_precondition = incoming_taints, requires;
-                     sink;
-                     guards = rebound_guards;
-                     _;
-                   } ->
-                   (* Call effects_of_tainted_sink to get proper taint traces, then fix the requires condition *)
-                   let sink_effects =
-                     effects_of_tainted_sink env incoming_taints sink
-                   in
-                   let corrected_sink_effects =
-                     sink_effects
-                     |> List.map (function
-                          | Effect.ToSink eff ->
-                              Effect.ToSink
-                                {
-                                  eff with
-                                  taints_with_precondition =
-                                    (fst eff.taints_with_precondition, requires);
-                                  guards =
-                                    Effect_guard.compose_and eff.guards
-                                      rebound_guards;
-                                }
-                          | other -> other)
-                   in
-                   record_effects env corrected_sink_effects;
-                   (taints_acc, shape_acc, lval_env)
-               | ToReturn
-                   {
-                     data_taints = taints;
-                     data_shape = shape;
-                     control_taints;
-                     guards = inner_guards;
-                     _;
-                   } ->
-                   (* Conjoin the callee's rebound guard onto each per-taint
-                    * bundle. The bundles travel with the value through the
-                    * outer's storage; at outer's later emission sites
-                    * ([effects_of_tainted_return], [record_effects],
-                    * [effects_from_arg_updates_at_exit]) one effect emerges
-                    * per bundle, each carrying its own guard. Fan-in of
-                    * disjoint inner branches is preserved as separate
-                    * bundles in [Taint_set] and fused via [compose_or] at
-                    * joins — the smart-constructor complement rule then
-                    * folds [G or not G] to [top]. *)
-                   let taints = Taints.conjoin_guard inner_guards taints in
-                   (* One ToReturn per return statement: fold them as the
-                    * join of the returned values, so a Clean field of one
-                    * does not hide the whole taint of another. *)
-                   let (S.Cell (xtaint, shape)) =
-                     Shape.unify_cell ~lang:env.taint_inst.lang
-                       (S.Cell (Xtaint.of_taints taints, shape))
-                       (S.Cell (Xtaint.of_taints taints_acc, shape_acc))
-                   in
-                   ( Xtaint.to_taints xtaint,
-                     shape,
-                     Lval_env.add_control_taints lval_env control_taints )
-               | ToLval { taints; var; offset; guards } ->
-                   if not (is_own_param env var) then
-                     record_effects env
-                       [ Effect.ToLval
-                           { taints;
-                             lval = { base = Taint.BGlob var; offset };
-                             guards } ];
-                   (* The written taints carry the (possibly deferred) guard
-                    * into the environment, so a later sink sees it as the
-                    * item guard. *)
-                   let taints = Taints.conjoin_guard guards taints in
-                   ( taints_acc,
-                     shape_acc,
-                     lval_env
-                     |> Lval_env.add env.taint_inst.lang var offset taints )
-               | ToLvalThis { taints; offset; guards } ->
-                   record_this_field_write env taints offset guards;
-                   (* Mirror the sibling [ToLval] arm's local write. *)
-                   let taints = Taints.conjoin_guard guards taints in
-                   ( taints_acc,
-                     shape_acc,
-                     add_this_field_to_lval_env env lval_env offset taints )
-               | ToSinkInCall
-                   {
-                     callee;
-                     arg;
-                     arg_offset;
-                     args_taints;
-                     guards = rebound_guards;
-                   } ->
-                   resolve_preserved_to_sink_in_call env ~callee ~arg
-                     ~arg_offset ~args_taints ~rebound_guards
-                     (taints_acc, shape_acc, lval_env))
-             (Taints.empty, Bot, env.lval_env))
+  | Some fun_sig -> apply_signature env fun_exp args args_taints fun_sig
   | None ->
       Log.debug (fun m ->
           m "CHECK_FUNCTION_CALL: No signature found for %s, returning None"
             (Display_IL.string_of_exp fun_exp));
       None
+
+(* JS/TS: a call of a method of [this] whose name is computed,
+   [this[e](...)], [this[e].call(t, ...)] or [this[e].apply(t, args)]. The
+   call graph extraction records every method of the class it may call in
+   the [id_resolved_alternatives] of the name of [call] or [apply], or of the
+   last name of [e]. For each, the call written as [this.m(...)], the
+   arguments [m] receives and its signature. [apply] passes the elements of
+   [args], so each parameter of [m] receives the taints of [args]. *)
+let computed_this_method_calls env fun_exp args
+    (args_taints : (Taints.t * S.shape) argument list) :
+    (IL.exp * IL.exp argument list * (Taints.t * S.shape) argument list
+    * Signature.t)
+    list
+    option =
+  let index_name (index : IL.exp) : IL.name option =
+    match index.e with
+    | Fetch { base = Var name; rev_offset = [] }
+    | Fetch { rev_offset = { o = Dot name; _ } :: _; _ } ->
+        Some name
+    | _ -> None
+  in
+  let site =
+    match (env.taint_inst.lang, fun_exp.e) with
+    | ( (Lang.Js | Lang.Ts),
+        Fetch
+          {
+            base = VarSpecial (This, this_tok);
+            rev_offset = [ { o = Index index; _ } ];
+          } ) ->
+        Option.map (fun name -> (this_tok, name, `Direct)) (index_name index)
+    | ( (Lang.Js | Lang.Ts),
+        Fetch
+          {
+            base = VarSpecial (This, this_tok);
+            rev_offset = [ { o = Dot through; _ }; { o = Index _; _ } ];
+          } ) -> (
+        match fst through.ident with
+        | "call" -> Some (this_tok, through, `Call)
+        | "apply" -> Some (this_tok, through, `Apply)
+        | _ -> None)
+    | _ -> None
+  in
+  let* this_tok, stamped, form = site in
+  let* db = env.signature_db in
+  let callees =
+    !(stamped.id_info.G.id_resolved_alternatives)
+    |> List.filter_map (fun ((_, sid) : G.resolved_name) ->
+           if G.SId.is_unsafe_default sid then None
+           else
+             let fid = Function_id.of_sid sid in
+             Some
+               (match env.taint_inst.project_root with
+               | Some root -> Function_id.make_absolute root fid
+               | None -> fid))
+  in
+  let method_call (callee : Function_id.t) : IL.exp =
+    let method_name : IL.name =
+      {
+        ident = (Function_id.show callee, Function_id.tok callee);
+        sid = G.SId.unsafe_default;
+        id_info = G.empty_id_info ();
+      }
+    in
+    {
+      e =
+        Fetch
+          {
+            base = VarSpecial (This, this_tok);
+            rev_offset = [ { o = Dot method_name; oorig = NoOrig } ];
+          };
+      eorig = fun_exp.eorig;
+    }
+  in
+  let passed_args, passed_taints =
+    match (form, args, args_taints) with
+    | `Direct, _, _ -> (args, args_taints)
+    | (`Call | `Apply), _ :: args, _ :: args_taints -> (args, args_taints)
+    | (`Call | `Apply), _, _ -> ([], [])
+  in
+  match callees with
+  | [] -> None
+  | _ :: _ ->
+      Some
+        (callees
+        |> List.concat_map (fun (callee : Function_id.t) ->
+               let e = method_call callee in
+               match form with
+               | `Direct
+               | `Call ->
+                   Shape_and_sig.lookup_signature db callee
+                     (List.length passed_args)
+                   |> Option.to_list
+                   |> List.map (fun fun_sig ->
+                          (e, passed_args, passed_taints, fun_sig))
+               | `Apply -> (
+                   match (passed_args, passed_taints) with
+                   | elements :: _, elements_taints :: _ ->
+                       let taints =
+                         match elements_taints with
+                         | Unnamed (taints, shape)
+                         | Named (_, (taints, shape)) ->
+                             add_taints_from_shape shape taints
+                       in
+                       Shape_and_sig.lookup_all_signatures db callee
+                       |> List.map (fun (x : Shape_and_sig.extended_sig) ->
+                              let arity = List.length x.sig_.params in
+                              ( e,
+                                List.init arity (fun _ -> elements),
+                                List.init arity (fun _ ->
+                                    Unnamed (taints, S.Bot)),
+                                x.sig_ ))
+                   | _ -> [])))
+
+let check_function_call env fun_exp args
+    (args_taints : (Taints.t * S.shape) argument list) () :
+    (Taints.t * S.shape * Lval_env.t) option =
+  match computed_this_method_calls env fun_exp args args_taints with
+  | Some calls -> (
+      let lang = env.taint_inst.lang in
+      calls
+      |> List.filter_map (fun (e, args, args_taints, fun_sig) ->
+             apply_signature env e args args_taints fun_sig)
+      |> function
+      | [] -> None
+      | first :: rest ->
+          Some
+            (List.fold_left
+               (fun (taints, shape, lval_env) (taints', shape', lval_env') ->
+                 let (S.Cell (xtaint, shape)) =
+                   Shape.unify_cell ~lang
+                     (S.Cell (Xtaint.of_taints taints, shape))
+                     (S.Cell (Xtaint.of_taints taints', shape'))
+                 in
+                 ( Xtaint.to_taints xtaint,
+                   shape,
+                   Lval_env.union ~lang lval_env lval_env' ))
+               first rest))
+  | None -> check_function_call_by_lookup env fun_exp args args_taints ()
 
 let check_function_call_callee ~(arity : int) env e =
   match e.e with

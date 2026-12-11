@@ -1,0 +1,14 @@
+rules:
+  - id: computed-this-method-reaches-every-method
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call of a method of this whose name is computed may call any method of
+      the class, and apply and call pass their arguments to it.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

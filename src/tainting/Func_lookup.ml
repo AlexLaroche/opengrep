@@ -392,6 +392,16 @@ let with_inherited_overloads ~(nearer : Func_info.t list)
              nearer))
       farther
 
+(* The methods the class [class_qn] defines, not the ones it inherits. *)
+let methods_of_class (t : t) (class_qn : Names.Class_qn.t) : Func_info.t list =
+  match Class_qn_map.find_opt class_qn t.methods_by_class with
+  | None -> []
+  | Some (by_name : Func_info.t list Common.SMap.t) ->
+    Common.SMap.fold
+      (fun (_ : string) (funcs : Func_info.t list) (acc : Func_info.t list) ->
+        funcs @ acc)
+      by_name []
+
 let find_along_order (t : t) ~(merges_overloads : bool)
     ~(receiver : method_receiver) (order : Names.Class_qn.t list)
     (names_of : Names.Class_qn.t -> string list) : Func_info.t list =

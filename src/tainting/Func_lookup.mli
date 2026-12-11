@@ -179,6 +179,9 @@ val with_inherited_overloads :
 (* The functions of the first class along the order that binds one of the
    names; with [merges_overloads], also every inherited overload
    ([with_inherited_overloads]). *)
+(* The methods the class defines, not the ones it inherits. *)
+val methods_of_class : t -> Names.Class_qn.t -> Func_info.t list
+
 val find_along_order :
   t ->
   merges_overloads:bool ->
