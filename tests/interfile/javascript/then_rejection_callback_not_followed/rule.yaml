@@ -1,0 +1,13 @@
+rules:
+  - id: then-rejection-callback-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      The second callback given to then receives the rejection reason, not the value.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

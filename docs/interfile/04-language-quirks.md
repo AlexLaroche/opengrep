@@ -1197,6 +1197,15 @@ pattern `Group(func() { ... })`), signature lookups attribute the
 callback's work to that enclosing function rather than to the
 anonymous lambda, since the lambda has no interfile signature.
 
+The built-in models of these methods (`Builtin_models`) pass the
+taint of the receiver to the callback.  The result of a `MethodHOF`
+such as `arr.map(cb)` also carries the taint of the receiver.  The
+result of a `ContinuationHOF`, JavaScript's and TypeScript's
+`p.then(cb)` and `p.then(cb, onRejected)`, carries only what `cb`
+returns, as the promise `then` returns resolves to that value.
+`onRejected` receives no taint.  A class that defines its own `then`
+keeps it: the call resolves to that method.
+
 ## Common to all languages: parent class lookup
 
 `Mro.inherit_into_type_state` looks the path of a parent class up in

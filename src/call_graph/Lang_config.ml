@@ -16,6 +16,13 @@ type hof_kind =
   | ReturningFunctionHOF of {
       methods : string list;
     }
+  (* A method calling its callback with the value the receiver holds and
+     returning what the callback returns, not the receiver
+     (Promise.prototype.then). *)
+  | ContinuationHOF of {
+      methods : string list;
+      arities : int list;
+    }
 
 type collection_model_kind =
   | ArgTaintsThis of {
@@ -134,6 +141,7 @@ let javascript = {
       taint_arg_index = 0;
     };
     MethodHOF { methods = ["reduce"; "reduceRight"]; arity = 2; taint_arg_index = 1 };
+    ContinuationHOF { methods = ["then"]; arities = [1; 2] };
   ];
   collection_configs = [
     ArgTaintsThis { methods = ["set"]; arity = 2; taint_arg_index = 1; returns_this = true };
@@ -725,11 +733,12 @@ let xml_elements_are_calls (lang : Lang.t) : bool =
 let hof_method_names (lang : Lang.t) : string list =
   (get lang).hof_configs |> List.concat_map (function
     | MethodHOF { methods; _ }
-    | ReturningFunctionHOF { methods; _ } -> methods
+    | ReturningFunctionHOF { methods; _ }
+    | ContinuationHOF { methods; _ } -> methods
     | FunctionHOF _ -> [])
 
 let hof_function_specs (lang : Lang.t) : (string list * int) list =
   (get lang).hof_configs |> List.filter_map (function
     | FunctionHOF { functions; callback_index; _ } ->
       Some (functions, callback_index)
-    | MethodHOF _ | ReturningFunctionHOF _ -> None)
+    | MethodHOF _ | ReturningFunctionHOF _ | ContinuationHOF _ -> None)

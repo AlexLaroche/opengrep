@@ -1,0 +1,13 @@
+rules:
+  - id: then-callback-result-replaces-value-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      A promise returned by then resolves to its callback's result, not to the value it was called on.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

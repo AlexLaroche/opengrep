@@ -185,7 +185,7 @@ let add_function_hof_signatures db function_names arity ?(callback_index = 0)
 *)
 let add_hof_signatures db method_names arity ?(callback_index = 0)
     ?(params = [ Signature.P "callback" ]) ?(method_name_transform = fun x -> x)
-    ?(taint_arg_index = 0) () =
+    ?(taint_arg_index = 0) ?(returns_receiver = true) () =
   let callback_arg = { Taint.name = "callback"; index = callback_index } in
   let callback_var = make_callback_var () in
 
@@ -229,7 +229,10 @@ let add_hof_signatures db method_names arity ?(callback_index = 0)
     {
       Signature.params;
       params_il = synthetic_params_il params;
-      effects = Effects.of_list [ hof_effect; return_effect ];
+      effects =
+        Effects.of_list
+          (if returns_receiver then [ hof_effect; return_effect ]
+           else [ hof_effect ]);
     }
   in
 
@@ -420,7 +423,15 @@ let create_builtin_models (lang : Lang.t) : builtin_signature_database =
             add_function_hof_signatures acc_db functions arity ~callback_index
               ~data_index ~params ~taint_arg_index ()
       | Lang_config.ReturningFunctionHOF { methods } ->
-          add_hof_returning_function_signatures acc_db methods ())
+          add_hof_returning_function_signatures acc_db methods ()
+      (* The result is the callback's: instantiating the callback's
+         signature folds its returned taint into the call's result. *)
+      | Lang_config.ContinuationHOF { methods; arities } ->
+          List.fold_left
+            (fun acc_db arity ->
+              add_hof_signatures acc_db methods arity ~returns_receiver:false
+                ())
+            acc_db arities)
     db config.hof_configs
 
 (* ========================================================================== *)

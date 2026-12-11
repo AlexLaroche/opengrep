@@ -1,0 +1,13 @@
+rules:
+  - id: then-passes-resolved-value-to-callback
+    languages: [js]
+    severity: ERROR
+    message: >
+      The callback given to then receives the value the promise resolves to.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

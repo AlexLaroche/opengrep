@@ -1,0 +1,13 @@
+rules:
+  - id: then-defined-by-class-resolves-to-definition
+    languages: [js]
+    severity: ERROR
+    message: >
+      A class's own then method is the callee of a call to then on its instances.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

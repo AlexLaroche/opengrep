@@ -1,0 +1,13 @@
+rules:
+  - id: then-returns-callback-result
+    languages: [js]
+    severity: ERROR
+    message: >
+      The promise then returns resolves to the value its callback returns.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
