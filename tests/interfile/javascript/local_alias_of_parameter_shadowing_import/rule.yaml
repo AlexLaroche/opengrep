@@ -1,0 +1,13 @@
+rules:
+  - id: local-alias-of-parameter-shadowing-import
+    languages: [js]
+    severity: ERROR
+    message: >
+      A local variable holding a parameter that shadows an imported function does not call the imported function.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

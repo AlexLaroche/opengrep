@@ -1,0 +1,13 @@
+rules:
+  - id: local-alias-default-destructured-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      A variable reassigned by an object destructuring with a default value does not call the function of its first value.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

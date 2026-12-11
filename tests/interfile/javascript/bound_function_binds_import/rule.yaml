@@ -1,0 +1,13 @@
+rules:
+  - id: bound-function-binds-import
+    languages: [js]
+    severity: ERROR
+    message: >
+      A function returned by bind calls the function bind was called on.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

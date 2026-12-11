@@ -586,6 +586,16 @@ let construction_method (lang : Lang.t) : string option =
   | Bare_call
   | New_keyword -> None
 
+(* Methods of a function object that return a bound function: a function
+   that calls the receiver function with the first argument of the method
+   call as its [this] and the remaining arguments prepended to its own
+   ([Function.prototype.bind]). *)
+let bound_function_methods (lang : Lang.t) : string list =
+  match lang with
+  | Lang.Js
+  | Lang.Ts -> [ "bind" ]
+  | _ -> []
+
 (* Languages where [super.f] in a class resolves to the next class after it
    in the linearisation of the receiver's class, not of the class that holds
    the call: Solidity, and Dart, where [super] in a mixin refers to the

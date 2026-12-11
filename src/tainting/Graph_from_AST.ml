@@ -165,6 +165,69 @@ let callee_with_member_identifier ~(lang : Lang.t) (callee : G.expr) : G.expr =
       | None -> callee)
   | _ -> callee
 
+(* The variables that a function defines directly, outside its nested
+   functions, and that constant propagation marks final: declared constant,
+   or in JS/TS assigned once. *)
+let final_local_bindings (fdef : G.function_definition) : G.SId.t list =
+  Walker.fold_stmts_in_stmt ~skip_nested_fdefs:true
+    (fun (bindings : G.SId.t list) (stmt : G.stmt) ->
+      match stmt.G.s with
+      | G.DefStmt ({ G.name = G.EN (G.Id (_, (id_info : G.id_info))); _ },
+                   G.VarDef _)
+        when IdFlags.is_final !(id_info.G.id_flags) -> (
+          match !(id_info.G.id_resolved) with
+          | Some (G.LocalVar, (sid : G.SId.t)) -> sid :: bindings
+          | Some _
+          | None -> bindings)
+      | _ -> bindings)
+    [] (AST_generic_helpers.funcbody_to_stmt fdef.G.fbody)
+
+(* The arguments of a bind call that pass at most the receiver: a spread
+   argument can pass more. *)
+let binds_receiver_only (arguments : G.argument list) : bool =
+  match arguments with
+  | [] -> true
+  | [ G.Arg { G.e = G.Call ({ G.e = G.IdSpecial (G.Spread, _); _ }, _); _ } ] ->
+    false
+  | [ G.Arg _ ] -> true
+  | _ -> false
+
+(* The callee that a call through a variable refers to: [f] for [g()] after
+   [g = f] and after [g = f.bind(receiver)], where [g] is one of
+   [final_bindings]: constant propagation gives such a variable its
+   definition value at the calls it reaches, and the identifiers of that
+   value bind in the scope of the function that defines [g]. A bound
+   function with prepended arguments takes its arguments at other parameter
+   positions than [f], so only a bind call with no argument besides the
+   receiver refers to [f]. *)
+let rec callee_through_value ~(lang : Lang.t)
+    ~(final_bindings : G.SId.t list) (callee : G.expr) : G.expr option =
+  match callee.G.e with
+  | G.N (G.Id (_, (id_info : G.id_info))) -> (
+      match (!(id_info.G.id_resolved), !(id_info.G.id_svalue)) with
+      | Some (G.LocalVar, (sid : G.SId.t)), Some (G.Sym (value : G.expr))
+        when List.exists (G.SId.equal sid) final_bindings ->
+          function_reference ~lang value
+          |> Option.map (fun (target : G.expr) ->
+                 Option.value
+                   (callee_through_value ~lang ~final_bindings target)
+                   ~default:target)
+      | _ -> None)
+  | _ -> None
+
+and function_reference ~(lang : Lang.t) (value : G.expr) : G.expr option =
+  match value.G.e with
+  | G.N _
+  | G.DotAccess (_, _, G.FN _) -> Some value
+  | G.Call ({ G.e = G.DotAccess (target, _, G.FN (G.Id ((method_name, _), _)));
+              _ },
+            (_, (arguments : G.argument list), _))
+    when List.exists (String.equal method_name)
+           (Lang_config.bound_function_methods lang)
+         && binds_receiver_only arguments ->
+      function_reference ~lang target
+  | _ -> None
+
 let callee_bare_name_id_info (callee : G.expr) : G.id_info option =
   match callee.G.e with
   | G.N (G.Id (_, ii)) -> Some ii
@@ -182,7 +245,9 @@ let write_back_callee_definition (callee : G.expr) (fn_id : fn_id) : unit =
   | Some ii -> set_callee_definition ~allow_located_fake:true ii fn_id
   | None -> ()
 
-(* Non-memoisable callee shapes bypass the cache; sole AST write-back chokepoint. *)
+(* Non-memoisable callee shapes bypass the cache. The definition is written
+   back onto the resolved callee here, and onto a callee resolved through
+   the value of its variable in [identify_call_target]. *)
 let memo_lookup_or_compute ~(lang : Lang.t) (memo_tbl : callee_memo)
     ~(call_arity : int) (callee : G.expr)
     (compute : unit -> fn_id option) : fn_id option =
@@ -202,6 +267,25 @@ let memo_lookup_or_compute ~(lang : Lang.t) (memo_tbl : callee_memo)
    | Some fn_id -> write_back_callee_definition callee fn_id
    | None -> ());
   result
+
+(* The function a call refers to: through the value of the callee variable
+   when it holds a function reference, else by the callee itself. The value
+   is resolved without the memo, whose key is the callee text: the same text
+   at the variable's definition and at a call can bind differently. The
+   definition is written back onto the callee, where the signature lookup of
+   the call reads it. *)
+let identify_call_target ~(lang : Lang.t) ~(final_bindings : G.SId.t list)
+    ~(identify_callee_uncached : call_arity:int -> G.expr -> fn_id option)
+    ~(identify_callee_cached : call_arity:int -> G.expr -> fn_id option)
+    ~(call_arity : int) (callee : G.expr) : fn_id option =
+  match
+    Option.bind (callee_through_value ~lang ~final_bindings callee)
+      (identify_callee_uncached ~call_arity)
+  with
+  | Some (fn_id : fn_id) ->
+    write_back_callee_definition callee fn_id;
+    Some fn_id
+  | None -> identify_callee_cached ~call_arity callee
 
 let extract_calls ~(lang : Lang.t)
     ~(identify_callee : Callee_resolution.call_site_resolver)
@@ -295,6 +379,11 @@ let extract_calls ~(lang : Lang.t)
     memo_lookup_or_compute ~lang memo_tbl ~call_arity callee (fun () ->
         identify_callee ~func_lookup ~caller_parent_path ~call_arity callee)
   in
+  let identify_callee_uncached ~(call_arity : int) (callee : G.expr)
+      : fn_id option =
+    identify_callee ~func_lookup ~caller_parent_path ~call_arity callee
+  in
+  let final_bindings = final_local_bindings fdef in
   (* Lang-gated: off where nested lambdas need the enclosing scope. *)
   let skip_nested =
     (Lang_config.get lang).Lang_config.skip_nested_in_extract_calls
@@ -351,7 +440,11 @@ let extract_calls ~(lang : Lang.t)
           in
           let call_arity = List.length call_args_list in
           let calls =
-            match identify_callee_cached ~call_arity call_callee with
+            match
+              identify_call_target ~lang ~final_bindings
+                ~identify_callee_uncached ~identify_callee_cached ~call_arity
+                call_callee
+            with
             | Some fn_id ->
               (* Ruby/Crystal [ClassName.new()] uses the class-name token, not the method token. *)
               let tok =

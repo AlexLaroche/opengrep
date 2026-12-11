@@ -1,0 +1,13 @@
+rules:
+  - id: local-alias-binds-import
+    languages: [ts]
+    severity: ERROR
+    message: >
+      A call through a constant local variable holding an imported function calls that function.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

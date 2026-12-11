@@ -1,0 +1,13 @@
+rules:
+  - id: bound-function-prepended-argument-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      A function bound with a prepended argument passes the call arguments at later parameter positions.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

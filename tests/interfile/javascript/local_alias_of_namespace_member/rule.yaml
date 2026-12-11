@@ -1,0 +1,13 @@
+rules:
+  - id: local-alias-of-namespace-member
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call through a constant local variable holding a function of a namespace import calls that function.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

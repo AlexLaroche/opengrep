@@ -208,6 +208,14 @@ memory limit and timeout stay sound).  For each file the task calls
    unfiltered set; in-scope name resolution needs the
    visibility-narrowed one.  Lookups are O(1) hashtable hits.
 
+   A call through a local variable that constant propagation marks
+   final, and whose value is a function reference (`const g = f`,
+   `const g = m.f`, or a bound function from
+   `Lang_config.bound_function_methods` such as `f.bind(receiver)` in
+   JS/TS), resolves to the referenced function.  The value resolves in
+   the scope of the extracted function, outside the memo, because the
+   memo key is the callee text.
+
    The per-file `Type_state` handed to `extract_calls` is itself
    narrowed by import origin: an imported class's methods are
    restricted to the files its import specifier resolves to

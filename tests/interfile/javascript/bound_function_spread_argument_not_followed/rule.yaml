@@ -1,0 +1,13 @@
+rules:
+  - id: bound-function-spread-argument-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      A bind call with a spread argument can prepend arguments.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

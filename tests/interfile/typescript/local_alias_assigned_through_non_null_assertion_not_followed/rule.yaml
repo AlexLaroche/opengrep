@@ -1,0 +1,13 @@
+rules:
+  - id: local-alias-assigned-through-non-null-assertion-not-followed
+    languages: [ts]
+    severity: ERROR
+    message: >
+      A variable reassigned through a non-null assertion does not call the function of its first value.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,13 @@
+rules:
+  - id: local-alias-reassigned-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call through a variable that is reassigned before the call does not call the function of its first value.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

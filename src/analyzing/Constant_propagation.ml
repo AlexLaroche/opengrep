@@ -91,7 +91,6 @@ let is_private attr =
   | KeywordAttr (Private, _) -> true
   | _ -> false
 
-(* TODO: incomplete, e.g. Record is not handled *)
 (* [base] is set while peeling the receiver of a subscript/field store: a
    Container there is a temporary literal (`[x][0] = v`), not a
    destructuring target, and the variables inside it are not written. *)
@@ -105,6 +104,39 @@ let rec lvars_in_lhs ?(base = false) expr =
       [ (id, sid) ]
   | Container ((Tuple | Array), (_, es, _)) when not base ->
       List.concat_map lvars_in_lhs es
+  (* A type assertion or a non-null assertion on a target writes the target. *)
+  | Cast (_, _, target)
+  | Call ({ e = IdSpecial (Op NotNullPostfix, _); _ }, (_, [ Arg target ], _)) ->
+      lvars_in_lhs ~base target
+  (* An object destructuring target writes the target of each property, of
+     each property with a default value and of its rest element. *)
+  | Record (_, fields, _) when not base ->
+      List.concat_map
+        (fun (field : field) ->
+          match field with
+          | F { s = DefStmt (_, FieldDefColon { vinit = Some target; _ }); _ }
+            ->
+              lvars_in_destructured_property target
+          | F
+              {
+                s =
+                  ExprStmt
+                    ( {
+                        e = Call ({ e = IdSpecial (Spread, _); _ }, (_, [ Arg target ], _));
+                        _;
+                      },
+                      _ );
+                _;
+              } ->
+              lvars_in_lhs target
+          | F { s = ExprStmt ({ e = LetPattern (pat, _); _ }, _); _ } ->
+              Visit_pattern_ids.visit (P pat)
+              |> List.filter_map (fun ((id : ident), (id_info : id_info)) ->
+                     match !(id_info.id_resolved) with
+                     | Some (_kind, sid) -> Some (id, sid)
+                     | None -> None)
+          | _ -> [])
+        fields
   (* A store through a subscript or a field (`a[i] = v`, `a.f = v`,
      `a[i].f = v`) mutates the container/object held by the base variable,
      so it must count as a write to it: otherwise `a = {}; a[k] = v` leaves
@@ -114,6 +146,12 @@ let rec lvars_in_lhs ?(base = false) expr =
   | DotAccess (e, _, _) ->
       lvars_in_lhs ~base:true e
   | __else__ -> []
+
+(* The target of a destructured property, without its default value. *)
+and lvars_in_destructured_property (target : expr) =
+  match target.e with
+  | Assign (target, _, _default) -> lvars_in_lhs target
+  | __else__ -> lvars_in_lhs target
 
 class ['self] no_cycles_in_sym_prop_visitor =
   object
