@@ -1,0 +1,12 @@
+rules:
+  - id: prototype-reassigned-between-members-stays-function
+    languages: [js]
+    severity: ERROR
+    message: A prototype replaced between its members is not a static property, and the function stays a function.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

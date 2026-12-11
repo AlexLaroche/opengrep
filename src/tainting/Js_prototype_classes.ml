@@ -104,6 +104,61 @@ let members_of_stmt (st : G.stmt) : (string * G.field list) option =
       | _ -> None)
   | _ -> None
 
+(* A value that runs no code of the program: a literal, a name, or an
+   object with plain keys or an array of them. *)
+let rec is_inert (e : G.expr) : bool =
+  match e.G.e with
+  | G.L _
+  | G.N _ ->
+      true
+  | G.Record (_, fields, _) ->
+      List.for_all
+        (function
+          | G.F
+              {
+                G.s =
+                  G.DefStmt
+                    ({ name = G.EN _; _ }, G.FieldDefColon { vinit = Some v; _ });
+                _;
+              }
+          | G.F
+              {
+                G.s =
+                  G.DefStmt ({ name = G.EN _; _ }, G.VarDef { vinit = Some v; _ });
+                _;
+              } ->
+              is_inert v
+          | _ -> false)
+        fields
+  | G.Container (_, (_, es, _)) -> List.for_all is_inert es
+  | _ -> false
+
+(* Whether a statement sets a static property of [cls] to an inert value,
+   [X.modes = {...}]; a new [prototype] is not one. *)
+let sets_static_property (cls : string) (st : G.stmt) : bool =
+  match st.G.s with
+  | G.ExprStmt
+      ( {
+          e =
+            G.Assign
+              ( {
+                  e =
+                    G.DotAccess
+                      ( { e = G.N (G.Id ((obj, _), _)); _ },
+                        _,
+                        G.FN (G.Id ((prop, _), _)) );
+                  _;
+                },
+                _,
+                rhs );
+          _;
+        },
+        _ ) ->
+      String.equal obj cls
+      && (not (String.equal prop "prototype"))
+      && is_inert rhs
+  | _ -> false
+
 (* The name of a function declared by a statement. *)
 let declared_function (st : G.stmt) : string option =
   match st.G.s with
@@ -181,13 +236,14 @@ let classes (prog : G.program) : (string, G.field list) Hashtbl.t =
            when Int.equal decls 1 && replacements <= 1
                 && not (Hashtbl.mem called cls) ->
              let last = List.fold_left (fun acc (i, _) -> max acc i) first members in
-             (* between the function and its last member: its members, or
-                an export of it, a directive or the [const default = X] of
-                [export default function X] *)
+             (* between the function and its last member: its members, an
+                inert static property, an export of it, a directive or the
+                [const default = X] of [export default function X] *)
              let contiguous =
                List.for_all
                  (fun (i : int) ->
                    List.exists (fun (j, _) -> Int.equal i j) members
+                   || sets_static_property cls stmts.(i)
                    ||
                    match stmts.(i).G.s with
                    | G.DirectiveStmt _ -> true

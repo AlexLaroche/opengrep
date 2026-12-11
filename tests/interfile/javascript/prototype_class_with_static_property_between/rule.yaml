@@ -1,0 +1,12 @@
+rules:
+  - id: prototype-class-with-static-property-between
+    languages: [js]
+    severity: ERROR
+    message: A function whose static property is set between it and its prototype members is still a class.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

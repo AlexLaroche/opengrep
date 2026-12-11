@@ -395,7 +395,10 @@ top level of the file. The top level of the same file must assign
 the function's prototype at most one object literal, plus any
 members. Those assignments must follow the function with nothing
 between them but an export
-(`prototype_class_keeps_top_level_code_between/`). The file must
+(`prototype_class_keeps_top_level_code_between/`) or a static property
+set to a value that runs no code, such as `X.modes = { RAW: "raw" }`
+(`prototype_class_with_static_property_between/`); a new prototype is
+not one (`prototype_reassigned_between_members_stays_function/`). The file must
 neither call the function without `new` (`X(a)`) nor test
 `this instanceof X`, the guard of a function meant to be called
 that way. A call of an ES class without `new` does not resolve
