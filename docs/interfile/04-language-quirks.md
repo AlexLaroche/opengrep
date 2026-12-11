@@ -456,6 +456,27 @@ parameter's type
 (`tests/interfile/typescript/parameter_property_is_field/`,
 `tests/interfile/typescript/readonly_parameter_property_has_field_type/`).
 
+### Computed methods of `this`
+
+```javascript
+visitNode(node) {
+  return this["visit" + node.type](node);
+}
+```
+
+`this[e](...)`, `this[e].call(t, ...)` and `this[e].apply(t, args)` in
+a method may call any method of its class except the constructor and
+the methods that enclose the call. When the key is a string literal
+followed by `+ e`, the candidates are the methods whose identifier
+begins with that literal
+(`tests/interfile/javascript/computed_this_method_reaches_every_method/`,
+`computed_this_method_does_not_call_itself/`,
+`computed_this_method_with_prefix_calls_prefixed_methods/`,
+`computed_this_method_call_with_prefix_calls_prefixed_methods/`). A
+superclass, a subclass or an assignment to the prototype may add a
+method the call reaches, so the result also joins that of an unknown
+call (`computed_this_method_keeps_inherited_methods/`).
+
 ## Rust
 
 ### `impl Foo { fn bar() }`

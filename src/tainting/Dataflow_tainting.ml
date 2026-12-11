@@ -2496,11 +2496,12 @@ let check_function_call_by_lookup env fun_exp args
    [this[e](...)], [this[e].call(t, ...)] or [this[e].apply(t, args)]. The
    call graph extraction records every method of the class it may call in
    the [id_resolved_alternatives] of the name of [call] or [apply], or of the
-   last name of [e]. For each, the call written as [this.m(...)], the
+   last name of [e] (with a key [p + e], the methods whose identifier
+   begins with [p]). For each, the call written as [this.m(...)], the
    arguments [m] receives and its signature. [apply] passes the elements of
    [args], so each parameter of [m] receives the taints of [args]. *)
-let computed_this_method_calls env fun_exp args
-    (args_taints : (Taints.t * S.shape) argument list) :
+let computed_this_method_calls (env : env) (fun_exp : IL.exp)
+    (args : IL.exp argument list) (args_taints : (Taints.t * S.shape) argument list) :
     (IL.exp * IL.exp argument list * (Taints.t * S.shape) argument list
     * Signature.t)
     list
@@ -2509,6 +2510,16 @@ let computed_this_method_calls env fun_exp args
     match index.e with
     | Fetch { base = Var name; rev_offset = [] }
     | Fetch { rev_offset = { o = Dot name; _ } :: _; _ } ->
+        Some name
+    | Operator
+        ( (G.Plus, _),
+          [ Unnamed { e = Literal (G.String _); _ };
+            Unnamed
+              { e =
+                  Fetch
+                    ( { base = Var name; rev_offset = [] }
+                    | { rev_offset = { o = Dot name; _ } :: _; _ } );
+                _ } ] ) ->
         Some name
     | _ -> None
   in
@@ -2588,12 +2599,8 @@ let computed_this_method_calls env fun_exp args
                | `Apply -> (
                    match (passed_args, passed_taints) with
                    | elements :: _, elements_taints :: _ ->
-                       let taints =
-                         match elements_taints with
-                         | Unnamed (taints, shape)
-                         | Named (_, (taints, shape)) ->
-                             add_taints_from_shape shape taints
-                       in
+                       let taints, shape = IL_helpers.exp_of_arg elements_taints in
+                       let taints = add_taints_from_shape shape taints in
                        Shape_and_sig.lookup_all_signatures db callee
                        |> List.map (fun (x : Shape_and_sig.extended_sig) ->
                               let arity = List.length x.sig_.params in
@@ -2604,30 +2611,59 @@ let computed_this_method_calls env fun_exp args
                                 x.sig_ ))
                    | _ -> [])))
 
-let check_function_call env fun_exp args
+(* The result of a call that calls one of several callees: the join of
+   their results. *)
+let join_call_results ~(lang : Lang.t)
+    (results : (Taints.t * S.shape * Lval_env.t) list) :
+    (Taints.t * S.shape * Lval_env.t) option =
+  match results with
+  | [] -> None
+  | first :: rest ->
+      Some
+        (List.fold_left
+           (fun ((taints : Taints.t), (shape : S.shape), (lval_env : Lval_env.t))
+                ((taints' : Taints.t), (shape' : S.shape),
+                 (lval_env' : Lval_env.t)) ->
+             let (S.Cell (xtaint, shape)) =
+               Shape.unify_cell ~lang
+                 (S.Cell (Xtaint.of_taints taints, shape))
+                 (S.Cell (Xtaint.of_taints taints', shape'))
+             in
+             ( Xtaint.to_taints xtaint,
+               shape,
+               Lval_env.union ~lang lval_env lval_env' ))
+           first rest)
+
+(* The result of a call of a function without signature: the taints of the
+   arguments, when taint propagates through functions. *)
+let unknown_call_result (env : env)
+    (args_taints : (Taints.t * S.shape) argument list) :
+    Taints.t * S.shape * Lval_env.t =
+  let taints =
+    if propagate_through_functions env then
+      args_taints
+      |> List.fold_left
+           (fun (acc : Taints.t) (arg : (Taints.t * S.shape) argument) ->
+             Taints.union acc (fst (IL_helpers.exp_of_arg arg)))
+           Taints.empty
+      |> Taints.union (Shape.gather_all_taints_in_args_taints args_taints)
+    else Taints.empty
+  in
+  (taints, S.Bot, env.lval_env)
+
+let check_function_call (env : env) (fun_exp : IL.exp)
+    (args : IL.exp argument list)
     (args_taints : (Taints.t * S.shape) argument list) () :
     (Taints.t * S.shape * Lval_env.t) option =
   match computed_this_method_calls env fun_exp args args_taints with
-  | Some calls -> (
-      let lang = env.taint_inst.lang in
-      calls
+  | Some calls ->
+      (* The candidates are the methods of the class of [this]: a subclass,
+         a superclass or an assignment to the prototype may add others. *)
+      (calls
       |> List.filter_map (fun (e, args, args_taints, fun_sig) ->
-             apply_signature env e args args_taints fun_sig)
-      |> function
-      | [] -> None
-      | first :: rest ->
-          Some
-            (List.fold_left
-               (fun (taints, shape, lval_env) (taints', shape', lval_env') ->
-                 let (S.Cell (xtaint, shape)) =
-                   Shape.unify_cell ~lang
-                     (S.Cell (Xtaint.of_taints taints, shape))
-                     (S.Cell (Xtaint.of_taints taints', shape'))
-                 in
-                 ( Xtaint.to_taints xtaint,
-                   shape,
-                   Lval_env.union ~lang lval_env lval_env' ))
-               first rest))
+             apply_signature env e args args_taints fun_sig))
+      @ [ unknown_call_result env args_taints ]
+      |> join_call_results ~lang:env.taint_inst.lang
   | None -> check_function_call_by_lookup env fun_exp args args_taints ()
 
 let check_function_call_callee ~(arity : int) env e =
@@ -4215,8 +4251,8 @@ and (fixpoint :
                  | NInstr { i = Call (_, callee, args); _ } ->
                      let bare_args =
                        List.filter_map
-                         (function
-                           | Unnamed e | Named (_, e) -> lambda_var_of_exp e)
+                         (fun (arg : IL.exp argument) ->
+                           lambda_var_of_exp (IL_helpers.exp_of_arg arg))
                          args
                      in
                      let arity = List.length args in

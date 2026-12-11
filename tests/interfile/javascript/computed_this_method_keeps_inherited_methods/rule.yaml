@@ -1,0 +1,12 @@
+rules:
+  - id: computed-this-method-keeps-inherited-methods
+    languages: [js]
+    severity: ERROR
+    message: A computed method of this may be inherited.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -287,15 +287,6 @@ let identify_call_target ~(lang : Lang.t) ~(final_bindings : G.SId.t list)
     Some fn_id
   | None -> identify_callee_cached ~call_arity callee
 
-(* JS/TS: a call of a method of [this] whose name is computed,
-   [this[e](...)], [this[e].call(t, ...)] or [this[e].apply(t, args)], in the
-   method, may call any other method the class of [this] defines:
-   a table of methods called by name does not hold the method that calls
-   them, and a candidate calling itself would make the caller recursive.
-   The edges are anchored at the
-   name of [call] or [apply], or at the last name of [e] ([name],
-   [op.name]), whose [id_resolved_alternatives] receives the methods: the
-   taint engine reads the callees there. *)
 (* Whether the function [outer] is, or encloses, the function at [path]:
    the calls of a function nested in a method, an arrow say, are calls of
    the method. *)
@@ -309,28 +300,62 @@ let encloses (outer : fn_id) (path : fn_id) : bool =
   in
   prefix outer path
 
+(* The key [e] of [this[e]] without the string literal [p] of [p + e], and
+   [p], the prefix of the identifier of every method that the key selects,
+   or the empty string. *)
+let computed_method_key (index : G.expr) : G.expr * string =
+  match index.G.e with
+  | G.Call
+      ( { e = G.IdSpecial (G.Op G.Plus, _); _ },
+        ( _,
+          [ G.Arg { e = G.L (G.String (_, (prefix, _), _)); _ }; G.Arg e ],
+          _ ) ) ->
+      (e, prefix)
+  | _ -> (index, "")
+
+(* The last name of a key, [name] or [op.name], with its token. *)
+let last_name_of_key (key : G.expr) : (Tok.t * G.id_info) option =
+  match key.G.e with
+  | G.N (G.Id ((_, tok), id_info))
+  | G.DotAccess (_, _, G.FN (G.Id ((_, tok), id_info))) ->
+      Some (tok, id_info)
+  | _ -> None
+
+(* JS/TS: a call of a method of [this] whose name is computed,
+   [this[e](...)], [this[e].call(t, ...)] or [this[e].apply(t, args)], in the
+   method, may call any method the class of [this] defines except its
+   constructor and the methods that enclose the call:
+   a table of methods called by name does not hold the method that calls
+   them, and a candidate calling itself would make the caller recursive.
+   With a key [p + e], where [p] is a string literal, the candidates are the
+   methods whose identifier begins with [p]. The edges are anchored at the
+   name of [call] or [apply], or at the last name of [e] ([name],
+   [op.name]), whose [id_resolved_alternatives] receives the methods: the
+   taint engine reads the callees there. *)
 let computed_this_method_edges ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     ~(caller_parent_path : IL.name option list) (callee : G.expr)
     : (fn_id * Tok.t) list =
   let site =
     match (lang, callee.G.e) with
     | ( (Lang.Js | Lang.Ts),
-        G.ArrayAccess ({ e = G.IdSpecial (G.This, _); _ }, (_, index, _)) ) -> (
-        match index.G.e with
-        | G.N (G.Id ((_, tok), id_info))
-        | G.DotAccess (_, _, G.FN (G.Id ((_, tok), id_info))) ->
-          Some (tok, id_info)
-        | _ -> None)
+        G.ArrayAccess ({ e = G.IdSpecial (G.This, _); _ }, (_, index, _)) ) ->
+        let key, prefix = computed_method_key index in
+        last_name_of_key key
+        |> Option.map (fun ((tok : Tok.t), (id_info : G.id_info)) ->
+               (tok, id_info, prefix))
     | ( (Lang.Js | Lang.Ts),
         G.DotAccess
-          ( { e = G.ArrayAccess ({ e = G.IdSpecial (G.This, _); _ }, _); _ },
+          ( { e =
+                G.ArrayAccess
+                  ({ e = G.IdSpecial (G.This, _); _ }, (_, index, _));
+              _ },
             _,
             G.FN (G.Id ((("call" | "apply"), tok), id_info)) ) ) ->
-      Some (tok, id_info)
+        Some (tok, id_info, snd (computed_method_key index))
     | _ -> None
   in
   match (site, caller_parent_path) with
-  | Some (tok, id_info), Some cls :: _ -> (
+  | Some (tok, id_info, prefix), Some cls :: _ -> (
     match Func_lookup.class_qn_of_definition func_lookup cls with
     | None -> []
     | Some (class_qn : Names.Class_qn.t) ->
@@ -341,7 +366,9 @@ let computed_this_method_edges ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
                &&
                match Func_info.as_method func.Func_info.fn_id with
                | Some (_, meth) ->
-                 not (String.equal (fst meth.IL.ident) "constructor")
+                 let method_name = fst meth.IL.ident in
+                 (not (Object_initialization.is_constructor lang method_name None))
+                 && String.starts_with ~prefix method_name
                | None -> true)
       in
       id_info.G.id_resolved_alternatives :=
