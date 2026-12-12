@@ -1,0 +1,13 @@
+rules:
+  - id: exports-index-property-member
+    languages: [js]
+    severity: ERROR
+    message: >
+      exports["go"] = run is the property go, as exports.go = run is.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

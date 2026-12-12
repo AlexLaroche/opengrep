@@ -356,6 +356,22 @@ module as a fixpoint over the export rows of each file
   `exports_default_property_member/`,
   `exports_default_property_function_member/`,
   `module_exports_default_property_keeps_module_value/`).
+- `exports["f"]` is the property `f`, as `exports.f` is
+  (`Scope_module.property_access`;
+  `tests/interfile/javascript/exports_index_property_member/`).
+  `module.exports = exports.f` makes the module value the value of the
+  property `f` that the earlier statements assign
+  (`Scope_module.value_rows_of_property`), as Babel's
+  `module.exports = exports["default"]` does
+  (`tests/interfile/javascript/module_exports_of_default_property/`),
+  and gives nothing once the `exports` variable is detached
+  (`tests/interfile/javascript/module_exports_of_detached_exports_property/`).
+  `exports = module.exports = X` and `module.exports = exports = X`
+  assign `X` to `module.exports`, as `module.exports = X` does
+  (`Scope_module.module_exports_assignment`;
+  `tests/interfile/javascript/exports_assigned_with_module_exports_replaces_properties/`,
+  `module_exports_assigned_with_exports_replaces_properties/`,
+  `exports_assigned_with_module_exports_call_file_is_not_script/`).
 - The last assignment to `exports.f` or `module.exports.f` in a file
   determines the export `f` (`Scope_module.last_assignments`), even when
   its value, such as a call result, binds nothing

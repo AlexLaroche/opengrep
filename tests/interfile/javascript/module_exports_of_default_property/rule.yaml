@@ -1,0 +1,13 @@
+rules:
+  - id: module-exports-of-default-property
+    languages: [js]
+    severity: ERROR
+    message: >
+      module.exports = exports.default makes run the module value; stay is a property of the old exports object only.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

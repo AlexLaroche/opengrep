@@ -42,19 +42,31 @@ let is_exports_variable (e : G.expr) : bool =
   | G.N (G.Id (("exports", _), _)) -> true
   | _ -> false
 
-let cjs_exported_name (e : G.expr) : string option =
+(* The receiver and the property of [o.f], or of [o["f"]], which reads the
+   same property. *)
+let property_access (e : G.expr) : (G.expr * string) option =
   match e.G.e with
-  | G.DotAccess (receiver, _, G.FN (G.Id ((name, _), _)))
-    when cjs_exports_object receiver -> Some name
-  | G.DotAccess (receiver, _, G.FN (G.Id ((name, _), _)))
-    when is_exports_variable receiver -> Some name
+  | G.DotAccess (receiver, _, G.FN (G.Id ((name, _), _))) ->
+    Some (receiver, name)
+  | G.ArrayAccess
+      (receiver, (_, { G.e = G.L (G.String (_, (name, _), _)); _ }, _)) ->
+    Some (receiver, name)
   | _ -> None
 
-(* exports.f, written on the exports variable rather than module.exports *)
+let cjs_exported_name (e : G.expr) : string option =
+  match property_access e with
+  | Some ((receiver : G.expr), (name : string))
+    when cjs_exports_object receiver || is_exports_variable receiver ->
+    Some name
+  | Some _
+  | None -> None
+
+(* exports.f or exports["f"], written on the exports variable rather than
+   module.exports *)
 let exports_variable_property (e : G.expr) : bool =
-  match e.G.e with
-  | G.DotAccess (receiver, _, G.FN _) -> is_exports_variable receiver
-  | _ -> false
+  match property_access e with
+  | Some ((receiver : G.expr), _) -> is_exports_variable receiver
+  | None -> false
 
 let bare_name_of (e : G.expr) : string option =
   match e.G.e with
@@ -134,6 +146,29 @@ let exports_detached_after ~(exports_detached : bool) (stmt : G.stmt) : bool =
   | None, Some (value : G.expr) ->
     not (cjs_exports_object value || assigns cjs_exports_object value)
   | None, None -> exports_detached
+
+(* [stmt] as its assignment to module.exports: [exports = module.exports
+   = X] and [module.exports = exports = X] assign X to module.exports, as
+   [module.exports = X] does.  [exports_detached_after] reads the statement
+   itself, which also assigns the exports variable. *)
+let module_exports_assignment (stmt : G.stmt) : G.stmt =
+  match stmt.G.s with
+  | G.ExprStmt
+      ( ({ G.e =
+             G.Assign
+               ( (outer : G.expr), (tok : Tok.t),
+                 ({ G.e = G.Assign ((inner : G.expr), _, (value : G.expr));
+                    _ } as inner_assign) );
+           _ } as assign),
+        (sc : Tok.t) ) ->
+    if is_exports_variable outer && cjs_exports_object inner then
+      { stmt with G.s = G.ExprStmt (inner_assign, sc) }
+    else if cjs_exports_object outer && is_exports_variable inner then
+      { stmt with
+        G.s =
+          G.ExprStmt ({ assign with G.e = G.Assign (outer, tok, value) }, sc) }
+    else stmt
+  | _ -> stmt
 
 let rows_of_stmt ~(own_funcs : Func_info.t list) ~(exports_detached : bool)
     (stmt : G.stmt) : export_row list =
@@ -232,6 +267,27 @@ let last_assignments (rows : (string * export_row) list)
   in
   List.rev kept
 
+(* The module value rows of [module.exports = exports.f], given [rows], the
+   rows of the earlier statements, last statement first: the value of the
+   property f, which the right side reads before the assignment replaces
+   the exported object. *)
+let value_rows_of_property ~(key : string)
+    (rows : (string * export_row) list) (name : string) : export_row list =
+  match
+    List.find_opt
+      (fun ((row_key : string), (row : export_row)) ->
+        String.equal row_key key
+        && Option.equal String.equal (exported_of_row row) (Some name))
+      rows
+  with
+  | Some (_, Export_name { local; _ }) -> [ Value_name local ]
+  | Some (_, Export_functions { funcs; _ }) -> [ Value_functions funcs ]
+  | Some
+      ( _,
+        ( Export_from _ | Export_module _ | Export_unbound _ | Export_star _
+        | Value_name _ | Value_functions _ ) )
+  | None -> []
+
 let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
     (fi : file_info) : file_rows =
   let module_key = Names.Module_qn.to_string fi.fi_module_path in
@@ -263,9 +319,25 @@ let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
           ~exports_detached (rows, assigns_exports, objects) rest
       | _ ->
         let key = namespace_scope_key fi.fi_module_path namespace_scopes in
-        let own_rows = rows_of_stmt ~own_funcs ~exports_detached stmt in
+        let assignment = module_exports_assignment stmt in
+        let module_value =
+          assigned_value ~target:cjs_exports_object assignment
+        in
+        (* Once the exports variable is detached, [exports.f] reads an
+           object other than the one the rows describe, so
+           [module.exports = exports.f] gives no row. *)
+        let own_rows =
+          match module_value with
+          | Some (value : G.expr)
+            when exports_detached && exports_variable_property value -> []
+          | Some _
+          | None -> (
+            match Option.bind module_value cjs_exported_name with
+            | Some (name : string) -> value_rows_of_property ~key rows name
+            | None -> rows_of_stmt ~own_funcs ~exports_detached assignment)
+        in
         let earlier_rows =
-          match assigned_value ~target:cjs_exports_object stmt with
+          match module_value with
           | Some (value : G.expr)
             when not (is_exports_variable value && not exports_detached) ->
             List.filter
@@ -285,7 +357,7 @@ let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
                     ~target:(fun (lhs : G.expr) ->
                       cjs_exports_object lhs
                       || Option.is_some (cjs_exported_name lhs))
-                    stmt)
+                    assignment)
             || not (List.is_empty own_rows),
             List.map
               (fun ((name : string),

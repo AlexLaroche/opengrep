@@ -1,0 +1,15 @@
+rules:
+  - id: module-exports-of-detached-exports-property
+    languages: [js]
+    severity: ERROR
+    message: >
+      After module.exports = { ... }, exports.f reads the old exports
+      object, so the module value is held, not replaced; in b.js exports is
+      still attached and the module value is run.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

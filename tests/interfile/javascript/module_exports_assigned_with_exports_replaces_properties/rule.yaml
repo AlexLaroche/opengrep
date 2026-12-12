@@ -1,0 +1,13 @@
+rules:
+  - id: module-exports-assigned-with-exports-replaces-properties
+    languages: [js]
+    severity: ERROR
+    message: >
+      module.exports = exports = { f: assigned } replaces the exported object, so m.f is assigned and not the earlier exports.f.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
