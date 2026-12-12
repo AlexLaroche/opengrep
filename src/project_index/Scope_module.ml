@@ -13,10 +13,13 @@ type export_row =
   | Export_from of { exported : string; target : Names.Module_qn.t }
   | Export_module of { exported : string; target : Names.Module_qn.t }
   | Export_star of Names.Module_qn.t
+  | Export_functions of { exported : string; funcs : Func_info.t list }
+  | Export_unbound of string
 
 type file_rows = {
   fr_file : file_info;
   fr_rows : (string * export_row) list;
+  fr_assigns_exports : bool;
   fr_objects : (string * string * Func_info.t list Common.SMap.t) list;
 }
 
@@ -26,41 +29,115 @@ let cjs_exports_object (e : G.expr) : bool =
                  G.FN (G.Id (("exports", _), _))) -> true
   | _ -> false
 
+let is_exports_variable (e : G.expr) : bool =
+  match e.G.e with
+  | G.N (G.Id (("exports", _), _)) -> true
+  | _ -> false
+
 let cjs_exported_name (e : G.expr) : string option =
   match e.G.e with
   | G.DotAccess (receiver, _, G.FN (G.Id ((name, _), _)))
     when cjs_exports_object receiver -> Some name
-  | G.DotAccess ({ G.e = G.N (G.Id (("exports", _), _)); _ }, _,
-                 G.FN (G.Id ((name, _), _))) -> Some name
+  | G.DotAccess (receiver, _, G.FN (G.Id ((name, _), _)))
+    when is_exports_variable receiver -> Some name
   | _ -> None
+
+(* exports.f, written on the exports variable rather than module.exports *)
+let exports_variable_property (e : G.expr) : bool =
+  match e.G.e with
+  | G.DotAccess (receiver, _, G.FN _) -> is_exports_variable receiver
+  | _ -> false
 
 let bare_name_of (e : G.expr) : string option =
   match e.G.e with
   | G.N (G.Id ((name, _), _)) -> Some name
   | _ -> None
 
-let cjs_rows (lhs : G.expr) (rhs : G.expr) : export_row list =
-  if cjs_exports_object lhs then
-    match bare_name_of rhs with
-    | Some (local : string) -> [ Export_name { exported = "default"; local } ]
-    | None ->
+let defined_at ~(own_funcs : Func_info.t list) (identity : IL.name)
+    : Func_info.t list =
+  List.filter
+    (fun (func : Func_info.t) ->
+      match Func_info.bare_name func.Func_info.fn_id with
+      | Some (bound : IL.name) -> Function_id.equal_il_name bound identity
+      | None -> false)
+    own_funcs
+
+let funcs_of_function_expression ~(own_funcs : Func_info.t list) (rhs : G.expr)
+    : Func_info.t list =
+  match rhs.G.e with
+  | G.Lambda (fdef : G.function_definition) ->
+    defined_at ~own_funcs (Visit_function_defs.synth_lambda_il_name fdef)
+  | _ -> []
+
+(* The rows of [lhs = rhs].  [default] stands for the module value of
+   module.exports: an assignment to the property exports.default binds it
+   only to a bare name.  Any other assignment to exports.f determines that
+   export, as the last assignment to it does in JavaScript, even when its
+   value gives no binding: [Export_unbound] keeps an earlier assignment of the
+   same file from binding it.  Once module.exports is assigned
+   ([exports_detached]), the exports variable holds an object that is no
+   longer exported, so exports.f gives no row. *)
+let cjs_rows ~(own_funcs : Func_info.t list) ~(exports_detached : bool)
+    (lhs : G.expr) (rhs : G.expr) : export_row list =
+  if exports_detached && exports_variable_property lhs then []
+  else
+  let functions = funcs_of_function_expression ~own_funcs rhs in
+  match (cjs_exports_object lhs, cjs_exported_name lhs, bare_name_of rhs) with
+  | true, _, Some (local : string) ->
+    [ Export_name { exported = "default"; local } ]
+  | true, _, None -> (
+    match functions with
+    | _ :: _ -> [ Export_functions { exported = "default"; funcs = functions } ]
+    | [] ->
       List.map
         (fun (((key : string), _), (local : string)) ->
           Export_name { exported = key; local })
-        (Imports.record_field_names rhs)
-  else
-    match (cjs_exported_name lhs, bare_name_of rhs) with
-    | Some (exported : string), Some (local : string) ->
-      [ Export_name { exported; local } ]
-    | Some _, None
-    | None, _ -> []
+        (Imports.record_field_names rhs))
+  | false, Some (exported : string), Some (local : string) ->
+    [ Export_name { exported; local } ]
+  | false, Some (exported : string), None ->
+    if String.equal exported "default" then []
+    else (
+      match functions with
+      | _ :: _ -> [ Export_functions { exported; funcs = functions } ]
+      | [] -> [ Export_unbound exported ])
+  | false, None, _ -> []
 
-let rows_of_stmt (stmt : G.stmt) : export_row list =
+(* The value assigned by [stmt] when its target satisfies [target]. *)
+let assigned_value ~(target : G.expr -> bool) (stmt : G.stmt) : G.expr option =
+  match stmt.G.s with
+  | G.ExprStmt ({ G.e = G.Assign (lhs, _, rhs); _ }, _) when target lhs ->
+    Some rhs
+  | _ -> None
+
+(* Whether the exports variable is still the exported object after [stmt]:
+   [module.exports = X] detaches it unless X is that variable or also
+   assigns it ([module.exports = exports = X]), [exports = module.exports]
+   attaches it again, and any other assignment to it detaches it. *)
+let exports_detached_after ~(exports_detached : bool) (stmt : G.stmt) : bool =
+  let assigns (target : G.expr -> bool) (e : G.expr) : bool =
+    match e.G.e with
+    | G.Assign (lhs, _, _) -> target lhs
+    | _ -> false
+  in
+  match
+    ( assigned_value ~target:cjs_exports_object stmt,
+      assigned_value ~target:is_exports_variable stmt )
+  with
+  | Some (value : G.expr), _ ->
+    not (is_exports_variable value || assigns is_exports_variable value)
+  | None, Some (value : G.expr) ->
+    not (cjs_exports_object value || assigns cjs_exports_object value)
+  | None, None -> exports_detached
+
+let rows_of_stmt ~(own_funcs : Func_info.t list) ~(exports_detached : bool)
+    (stmt : G.stmt) : export_row list =
   match stmt.G.s with
   | G.DirectiveStmt { G.d = G.OtherDirective (("Export", _), [ G.I (name, _) ]);
                       _ } ->
     [ Export_name { exported = name; local = name } ]
-  | G.ExprStmt ({ G.e = G.Assign (lhs, _, rhs); _ }, _) -> cjs_rows lhs rhs
+  | G.ExprStmt ({ G.e = G.Assign (lhs, _, rhs); _ }, _) ->
+    cjs_rows ~own_funcs ~exports_detached lhs rhs
   | _ -> []
 
 let namespace_scope_key (module_path : Names.Module_qn.t) (namespace_scopes : string list list)
@@ -73,14 +150,6 @@ let namespace_scope_key (module_path : Names.Module_qn.t) (namespace_scopes : st
 
 let object_members ~(own_funcs : Func_info.t list) (init : G.expr)
     : Func_info.t list Common.SMap.t option =
-  let defined_at (identity : IL.name) : Func_info.t list =
-    List.filter
-      (fun (func : Func_info.t) ->
-        match Func_info.bare_name func.Func_info.fn_id with
-        | Some (bound : IL.name) -> Function_id.equal_il_name bound identity
-        | None -> false)
-      own_funcs
-  in
   match init.G.e with
   | G.Record (_, fields, _) ->
     let members =
@@ -95,7 +164,7 @@ let object_members ~(own_funcs : Func_info.t list) (init : G.expr)
             with
             | G.EN (gname : G.name), Some (identity : IL.name) -> (
               match
-                (Ty_bare_name.bare_name_of_name gname, defined_at identity)
+                (Ty_bare_name.bare_name_of_name gname, defined_at ~own_funcs identity)
               with
               | Some (name : string), ((_ :: _) as funcs) ->
                 Common.SMap.add name funcs members
@@ -124,6 +193,34 @@ let objects_of_stmt ~(own_funcs : Func_info.t list) (stmt : G.stmt)
     | None, _ -> [])
   | _ -> []
 
+let exported_of_row (row : export_row) : string option =
+  match row with
+  | Export_name { exported; _ }
+  | Export_from { exported; _ }
+  | Export_module { exported; _ }
+  | Export_functions { exported; _ }
+  | Export_unbound (exported : string) -> Some exported
+  | Export_star _ -> None
+
+(* [rows] holds the last statement first: keep, for each export, the row of
+   its last assignment. *)
+let last_assignments (rows : (string * export_row) list)
+    : (string * export_row) list =
+  let _, kept =
+    List.fold_left
+      (fun ((seen : unit Common.SMap.t Common.SMap.t),
+            (kept : (string * export_row) list))
+           (((key : string), (row : export_row)) as keyed) ->
+        match exported_of_row row with
+        | None -> (seen, keyed :: kept)
+        | Some (exported : string) when Nested_smap.mem key exported seen ->
+          (seen, kept)
+        | Some (exported : string) ->
+          (Nested_smap.add key exported () seen, keyed :: kept))
+      (Common.SMap.empty, []) rows
+  in
+  List.rev kept
+
 let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
     (fi : file_info) : file_rows =
   let module_key = Names.Module_qn.to_string fi.fi_module_path in
@@ -132,27 +229,53 @@ let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
       (Hashtbl.find_opt file_funcs_index (Fpath.to_string fi.fi_file))
       ~default:[]
   in
-  let rec walk (namespace_scopes : string list list)
-      ((rows : (string * export_row) list),
+  (* [rows] holds the last statement first.  An assignment to module.exports
+     replaces the exported object, so it drops the rows that earlier
+     statements gave for properties of the old one, unless its value is that
+     object (module.exports = exports). *)
+  let rec walk (namespace_scopes : string list list) ~(exports_detached : bool)
+      ((rows : (string * export_row) list), (assigns_exports : bool),
        (objects : (string * string * Func_info.t list Common.SMap.t) list))
       (stmts : G.stmt list) :
-      (string * export_row) list
+      (string * export_row) list * bool
       * (string * string * Func_info.t list Common.SMap.t) list =
     match stmts with
-    | [] -> (rows, objects)
+    | [] -> (rows, assigns_exports, objects)
     | (stmt : G.stmt) :: rest -> (
       match stmt.G.s with
       | G.DirectiveStmt { G.d = G.Package (_, parts); _ } ->
-        walk (List.map fst parts :: namespace_scopes) (rows, objects) rest
+        walk (List.map fst parts :: namespace_scopes) ~exports_detached
+          (rows, assigns_exports, objects) rest
       | G.DirectiveStmt { G.d = G.PackageEnd _; _ } ->
         walk
           (match namespace_scopes with _ :: outer -> outer | [] -> [])
-          (rows, objects) rest
+          ~exports_detached (rows, assigns_exports, objects) rest
       | _ ->
         let key = namespace_scope_key fi.fi_module_path namespace_scopes in
+        let own_rows = rows_of_stmt ~own_funcs ~exports_detached stmt in
+        let earlier_rows =
+          match assigned_value ~target:cjs_exports_object stmt with
+          | Some (value : G.expr)
+            when not (is_exports_variable value && not exports_detached) ->
+            List.filter
+              (fun ((row_key : string), (_ : export_row)) ->
+                not (String.equal row_key key))
+              rows
+          | Some _
+          | None -> rows
+        in
         walk namespace_scopes
-          ( List.map (fun (row : export_row) -> (key, row)) (rows_of_stmt stmt)
-            @ rows,
+          ~exports_detached:(exports_detached_after ~exports_detached stmt)
+          ( List.map (fun (row : export_row) -> (key, row)) own_rows
+            @ earlier_rows,
+            assigns_exports
+            || Option.is_some
+                 (assigned_value
+                    ~target:(fun (lhs : G.expr) ->
+                      cjs_exports_object lhs
+                      || Option.is_some (cjs_exported_name lhs))
+                    stmt)
+            || not (List.is_empty own_rows),
             List.map
               (fun ((name : string),
                     (members : Func_info.t list Common.SMap.t)) ->
@@ -179,8 +302,11 @@ let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
                                      | Binds_type) -> None))
       fi.fi_imports
   in
-  let rows, objects = walk [] ([], []) fi.fi_ast in
-  { fr_file = fi; fr_rows = from_imports @ rows; fr_objects = objects }
+  let rows, assigns_exports, objects =
+    walk [] ~exports_detached:false ([], false, []) fi.fi_ast
+  in
+  { fr_file = fi; fr_rows = from_imports @ last_assignments rows;
+    fr_assigns_exports = assigns_exports; fr_objects = objects }
 
 let bound_in (exports : exports) (module_qn : Names.Module_qn.t)
     (name : string) : export_target option =
@@ -251,12 +377,7 @@ let module_level_name ~(definitions_by_qn : definition Common.SMap.t)
 
 let add_export (module_key : string) (name : string)
     (target : export_target) (exports : exports) : exports =
-  Common.SMap.update module_key
-    (function
-      | None -> Some (Common.SMap.singleton name target)
-      | Some (bound : export_target Common.SMap.t) ->
-        Some (Common.SMap.add name target bound))
-    exports
+  Nested_smap.add module_key name target exports
 
 let one_pass ~(definitions_by_qn : definition Common.SMap.t)
     ~(value_alias_index : (string * string, G.expr) Hashtbl.t)
@@ -271,12 +392,7 @@ let one_pass ~(definitions_by_qn : definition Common.SMap.t)
             match target with
             | None -> (exports, added)
             | Some (target : export_target) ->
-              if
-                Option.fold ~none:false
-                  ~some:(fun (bound : export_target Common.SMap.t) ->
-                    Common.SMap.mem name bound)
-                  (Common.SMap.find_opt module_key exports)
-              then (exports, added)
+              if Nested_smap.mem module_key name exports then (exports, added)
               else (add_export module_key name target exports, added + 1)
           in
           match row with
@@ -289,17 +405,15 @@ let one_pass ~(definitions_by_qn : definition Common.SMap.t)
             bind exported (export_of_target exports target)
           | Export_module { exported; target } ->
             bind exported (Some (Exports_module target))
+          | Export_functions { exported; funcs } ->
+            bind exported (Some (Exports_definition (Function_definitions funcs)))
+          | Export_unbound _ -> (exports, added)
           | Export_star (target : Names.Module_qn.t) ->
             Common.SMap.fold
               (fun (name : string) (bound : export_target)
                    ((exports : exports), (added : int)) ->
                 if String.equal name "default" then (exports, added)
-                else if
-                  Option.fold ~none:false
-                    ~some:(fun (already : export_target Common.SMap.t) ->
-                      Common.SMap.mem name already)
-                    (Common.SMap.find_opt module_key exports)
-                then (exports, added)
+                else if Nested_smap.mem module_key name exports then (exports, added)
                 else (add_export module_key name bound exports, added + 1))
               (Option.value
                  (Common.SMap.find_opt (Names.Module_qn.to_string target)
@@ -323,10 +437,9 @@ let build_exports ~(definitions_by_qn : definition Common.SMap.t)
   fixpoint Common.SMap.empty
 
 let is_script (rows : file_rows) : bool =
-  match (rows.fr_file.fi_imports, rows.fr_rows) with
-  | [], [] -> true
-  | _ :: _, _
-  | _, _ :: _ -> false
+  match rows.fr_file.fi_imports with
+  | [] -> not rows.fr_assigns_exports
+  | _ :: _ -> false
 
 let objects_by_module (rows : file_rows list)
     : Func_info.t list Common.SMap.t Common.SMap.t Common.SMap.t =
@@ -339,12 +452,7 @@ let objects_by_module (rows : file_rows list)
                 Func_info.t list Common.SMap.t Common.SMap.t Common.SMap.t)
              (((module_key : string), (name : string),
                (members : Func_info.t list Common.SMap.t))) ->
-          Common.SMap.update module_key
-            (function
-              | None -> Some (Common.SMap.singleton name members)
-              | Some (bound : Func_info.t list Common.SMap.t Common.SMap.t) ->
-                Some (Common.SMap.add name members bound))
-            by_module)
+          Nested_smap.add module_key name members by_module)
         by_module file.fr_objects)
     Common.SMap.empty rows
 
@@ -374,6 +482,8 @@ let exported_names (exports : exports) : unit Common.SMap.t Common.SMap.t =
 
 type project_scope = {
   pj_exports : exports;
+  pj_function_expression_exports :
+    definition Common.SMap.t Common.SMap.t;
   pj_scripts : Func_lookup.scope_entry list Common.SMap.t;
   pj_script_files : unit Common.SMap.t;
   pj_class_aliases : (Names.Class_qn.t * string * Func_info.t list) list;
@@ -382,6 +492,7 @@ type project_scope = {
 
 let no_project_scope : project_scope =
   { pj_exports = Common.SMap.empty;
+    pj_function_expression_exports = Common.SMap.empty;
     pj_scripts = Common.SMap.empty;
     pj_script_files = Common.SMap.empty;
     pj_class_aliases = [];
@@ -475,6 +586,32 @@ let class_field_aliases ~(definitions_by_qn : definition Common.SMap.t)
       | _ -> [])
     fi.fi_observations
 
+(* Per module, the exports whose last assignment is a function expression
+   (exports.run = function () {}), other than [default], the module value. *)
+let function_expression_exports (rows : file_rows list)
+    : definition Common.SMap.t Common.SMap.t =
+  List.fold_left
+    (fun (found : definition Common.SMap.t Common.SMap.t) (file : file_rows) ->
+      List.fold_left
+        (fun (found : definition Common.SMap.t Common.SMap.t)
+             ((module_key : string), (row : export_row)) ->
+          match row with
+          | Export_functions { exported; funcs }
+            when not (String.equal exported "default") ->
+            Nested_smap.add module_key exported (Function_definitions funcs) found
+          | Export_functions _
+          | Export_name _
+          | Export_from _
+          | Export_module _
+          | Export_star _
+          | Export_unbound _ -> found)
+        found file.fr_rows)
+    Common.SMap.empty rows
+
+let function_expression_exports_of (scope : project_scope)
+    : definition Common.SMap.t Common.SMap.t =
+  scope.pj_function_expression_exports
+
 let build_project_scope ~(definitions_by_qn : definition Common.SMap.t)
     ~(value_alias_index : (string * string, G.expr) Hashtbl.t)
     ~(classes_by_file : class_info list Common.SMap.t)
@@ -502,6 +639,8 @@ let build_project_scope ~(definitions_by_qn : definition Common.SMap.t)
     build_exports ~definitions_by_qn ~value_alias_index ~objects rows
   in
   { pj_exports = exports;
+    pj_function_expression_exports =
+      function_expression_exports rows;
     pj_objects = objects;
     pj_scripts = scripts;
     pj_script_files = script_files;

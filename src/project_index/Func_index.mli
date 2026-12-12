@@ -6,6 +6,7 @@ val build_attributes_by_module :
   cfg:Index_lang_rules.t ->
   dunder_all:(string, unit) Hashtbl.t Common.SMap.t ->
   exported:exported_names ->
+  function_expression_exports:Types.definition Common.SMap.t Common.SMap.t ->
   definitions_by_qn:Types.definition Common.SMap.t ->
   file_infos:Types.file_info list ->
   Func_lookup.module_attributes

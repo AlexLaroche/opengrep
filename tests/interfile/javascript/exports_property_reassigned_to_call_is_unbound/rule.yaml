@@ -1,0 +1,13 @@
+rules:
+  - id: exports-property-reassigned-to-call-is-unbound
+    languages: [js]
+    severity: ERROR
+    message: >
+      The last assignment to exports.run is a call result, so lib.run is not the earlier function expression.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

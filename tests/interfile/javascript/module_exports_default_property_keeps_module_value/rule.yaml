@@ -1,0 +1,14 @@
+rules:
+  - id: module-exports-default-property-keeps-module-value
+    languages: [js]
+    severity: ERROR
+    message: >
+      An assignment to the property module.exports.default leaves the module
+      value foo of module.exports.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

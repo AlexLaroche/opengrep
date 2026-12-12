@@ -1,0 +1,13 @@
+rules:
+  - id: exports-variable-after-module-exports-of-itself-stays-exported
+    languages: [js]
+    severity: ERROR
+    message: >
+      After module.exports = exports, the exports variable is still the exported object, so a later exports.run is exported.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

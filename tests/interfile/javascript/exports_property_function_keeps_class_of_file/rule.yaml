@@ -1,0 +1,13 @@
+rules:
+  - id: exports-property-function-keeps-class-of-file
+    languages: [js]
+    severity: ERROR
+    message: >
+      new Helper() in a.js is the class Helper of a.js, although exports.Helper holds a function.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

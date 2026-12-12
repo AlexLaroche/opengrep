@@ -1,0 +1,13 @@
+rules:
+  - id: exports-variable-after-module-exports-is-not-exported
+    languages: [js]
+    severity: ERROR
+    message: >
+      After module.exports is assigned, exports.run writes to an object that a.js no longer exports.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

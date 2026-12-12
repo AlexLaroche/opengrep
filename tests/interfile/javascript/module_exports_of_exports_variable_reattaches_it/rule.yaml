@@ -1,0 +1,13 @@
+rules:
+  - id: module-exports-of-exports-variable-reattaches-it
+    languages: [js]
+    severity: ERROR
+    message: >
+      After module.exports = exports, the exports variable is the exported object again, so exports.run is exported and start is not.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

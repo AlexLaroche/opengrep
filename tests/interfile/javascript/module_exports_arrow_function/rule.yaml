@@ -1,0 +1,13 @@
+rules:
+  - id: module-exports-arrow-function
+    languages: [js]
+    severity: ERROR
+    message: >
+      An arrow function assigned to module.exports is the value of require("./a").
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

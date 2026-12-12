@@ -334,6 +334,54 @@ module as a fixpoint over the export rows of each file
   b }` exports each field, and `exports.f = g` exports `g` as `f`
   (`tests/interfile/javascript/module_exports_default_fn/`,
   `tests/interfile/javascript/cjs_named_exports/`).
+- `module.exports = <function expression>`, `exports.f = <function
+  expression>` and `module.exports.f = <function expression>` (a
+  `function` or an arrow) export the function that the file defines at
+  that expression, found by its position-based lambda identity
+  (`Scope_module.funcs_of_function_expression`;
+  `tests/interfile/typescript/exports_property_function_expression/`,
+  `tests/interfile/javascript/module_exports_anonymous_function/`,
+  `module_exports_arrow_function/`,
+  `exports_property_function_expression/`,
+  `exports_property_arrow_function/`,
+  `module_exports_property_function_expression/`,
+  `module_exports_function_beside_class_method/`).
+  The export `default` is the module value of `module.exports`.  An
+  assignment to the property `exports.default` or `module.exports.default`
+  binds `default` only when its value is a bare name
+  (`tests/interfile/javascript/exports_default_property_is_not_module_value/`,
+  `module_exports_default_property_keeps_module_value/`).
+- The last assignment to `exports.f` or `module.exports.f` in a file
+  determines the export `f` (`Scope_module.last_assignments`), even when
+  its value, such as a call result, binds nothing
+  (`tests/interfile/javascript/exports_property_last_assignment_wins/`,
+  `exports_property_reassigned_to_call_is_unbound/`).
+- The statement `module.exports = ...` replaces the exported object, so it
+  removes the exports that earlier statements assigned as its properties
+  (`tests/interfile/javascript/module_exports_assignment_drops_earlier_properties/`),
+  unless its value is that object (`module.exports = exports`;
+  `tests/interfile/javascript/module_exports_assigned_exports_variable_keeps_properties/`,
+  `exports_variable_after_module_exports_of_itself_stays_exported/`).
+  After it, the `exports` variable holds the old object, so a later
+  `exports.f = ...` exports nothing
+  (`tests/interfile/javascript/exports_variable_after_module_exports_is_not_exported/`),
+  unless the same assignment also assigns `exports`
+  (`module.exports = exports = ...` or `exports = module.exports = ...`;
+  `tests/interfile/javascript/exports_variable_assigned_with_module_exports_stays_exported/`,
+  `exports_variable_assigned_before_module_exports_stays_exported/`)
+  or `exports = module.exports` or `module.exports = exports` follows it
+  (`tests/interfile/javascript/exports_variable_reattached_to_module_exports/`,
+  `module_exports_of_exports_variable_reattaches_it/`).  Any other
+  assignment to `exports` also leaves it holding an object that is not
+  exported
+  (`tests/interfile/javascript/exports_variable_reassigned_is_not_exported/`).
+- A file with a statement `module.exports = ...`, `exports.f = ...` or
+  `module.exports.f = ...` is a module, not a script, even when the value binds nothing, so its
+  other functions do not bind in script files
+  (`tests/interfile/javascript/module_exports_function_file_is_not_script/`,
+  `exports_property_reassigned_file_is_not_script/`,
+  `exports_property_call_file_is_not_script/`,
+  `module_exports_call_file_is_not_script/`).
 - A re-export of one identifier exports the export of its target
   (`tests/interfile/typescript/reexport_named_binds_target/`), `export *
   as N from "./y"` exports the module `./y` as `N`, and `export * from
@@ -349,8 +397,21 @@ require("./y")`) makes `N` an alias of the module, so `N.f` resolves
 among the exports of `./y`, and binds `N` to the `default` export of
 the module when it has one
 (`tests/interfile/typescript/namespace_import_member/`,
-`tests/interfile/javascript/require_binds_module/`).  A type-only import
-and a re-export bind nothing in the importing file
+`tests/interfile/javascript/require_binds_module/`).  A function
+expression that a module exports has no definition under the exported
+name, so `Func_index.build_attributes_by_module` adds every export whose
+last assignment is a function expression, other than `default`, to the
+attributes of the module.  It replaces a function the module declares
+under that name (`Scope_module.function_expression_exports`;
+`tests/interfile/javascript/exports_property_function_expression_shadows_declaration/`,
+`require_default_property_not_followed/`) and a class of the same name:
+`lib.Helper` is the function assigned to `exports.Helper`
+(`tests/interfile/javascript/exports_property_function_is_not_class_of_same_name/`).
+The lookup of a class by its name in its own file
+(`Func_lookup.top_level_class_of_file`) falls back from a function
+attribute to the classes the file declares
+(`tests/interfile/javascript/exports_property_function_keeps_class_of_file/`).
+A type-only import and a re-export bind nothing in the importing file
 (`tests/interfile/typescript/type_only_import_binds_nothing/`,
 `tests/interfile/typescript/export_star_does_not_bind_parent/`).  A file
 without imports or exports is a script: its own definitions bind in

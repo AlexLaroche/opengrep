@@ -1,0 +1,13 @@
+rules:
+  - id: module-exports-function-file-is-not-script
+    languages: [js]
+    severity: ERROR
+    message: >
+      A file that assigns a function to module.exports is a module, so its helper does not bind in the script c.js.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,14 @@
+rules:
+  - id: exports-property-reassigned-file-is-not-script
+    languages: [js]
+    severity: ERROR
+    message: >
+      A file that assigns exports.f is a module even when its last assignment
+      binds nothing, so its helper does not bind in the script c.js.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,13 @@
+rules:
+  - id: require-default-property-not-followed
+    languages: [js]
+    severity: ERROR
+    message: >
+      require("./a") is the function itself, which has no default property.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

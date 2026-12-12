@@ -1,0 +1,13 @@
+rules:
+  - id: exports-property-function-is-not-class-of-same-name
+    languages: [js]
+    severity: ERROR
+    message: >
+      lib.Helper is the function assigned to exports.Helper, not the class Helper of a.js.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -44,6 +44,8 @@ let build_attributes_by_module
     ~(cfg : Index_lang_rules.t)
     ~(dunder_all : (string, unit) Hashtbl.t Common.SMap.t)
     ~(exported : exported_names)
+    ~(function_expression_exports :
+        Types.definition Common.SMap.t Common.SMap.t)
     ~(definitions_by_qn : Types.definition Common.SMap.t)
     ~(file_infos : Types.file_info list)
   : Func_lookup.module_attributes =
@@ -134,9 +136,7 @@ let build_attributes_by_module
     match exported with
     | Every_definition_is_an_attribute -> true
     | Only_exported_names (names : unit Common.SMap.t Common.SMap.t) ->
-      Option.fold ~none:false
-        ~some:(fun (bound : unit Common.SMap.t) -> Common.SMap.mem name bound)
-        (Common.SMap.find_opt module_key names)
+      Nested_smap.mem module_key name names
   in
   let with_own_definitions =
     Common.SMap.fold
@@ -156,6 +156,21 @@ let build_attributes_by_module
         | Some _
         | None -> attributes)
       definitions_by_qn imported
+  in
+  (* An export whose last assignment is a function expression (exports.run =
+     function () {}) is an attribute although the module defines no function
+     under that name.  It replaces a function or a class of the module with
+     that name. *)
+  let with_function_expression_exports =
+    Common.SMap.fold
+      (fun (module_key : string) (bound : Types.definition Common.SMap.t)
+           (attributes : Func_lookup.module_attributes) ->
+        Common.SMap.fold
+          (fun (name : string) (definition : Types.definition)
+               (attributes : Func_lookup.module_attributes) ->
+            add module_key name (attribute_of definition) attributes)
+          bound attributes)
+      function_expression_exports with_own_definitions
   in
   let star_targets : (string * Names.Module_qn.t) list =
     if not imports_bind_attributes then []
@@ -182,13 +197,8 @@ let build_attributes_by_module
             if not (Reexports.star_exported ~cfg ~dunder_all target name) then
               (attributes, added)
             else
-              let bound = Common.SMap.find_opt module_key attributes in
-              if
-                Option.fold ~none:false
-                  ~some:(fun (names : Func_lookup.module_attribute Common.SMap.t) ->
-                    Common.SMap.mem name names)
-                  bound
-              then (attributes, added)
+              if Nested_smap.mem module_key name attributes then
+                (attributes, added)
               else (add module_key name attribute attributes, added + 1))
           (Func_lookup.attributes_of_module attributes target)
           (attributes, added))
@@ -200,7 +210,7 @@ let build_attributes_by_module
     | attributes, 0 -> attributes
     | attributes, _ -> fixpoint attributes
   in
-  fixpoint with_own_definitions
+  fixpoint with_function_expression_exports
 
 let has_receiver_parameter (func : FA.func_info) : bool =
   match Tok.unbracket func.Func_info.fdef.G.fparams with
@@ -262,10 +272,5 @@ let build_nested_types_by_class
           let owner_key = Names.Def_qn.to_string owner in
           if not (Common.SMap.mem owner_key definitions_by_qn) then nested
           else
-            Common.SMap.update owner_key
-              (function
-                | None -> Some (Common.SMap.singleton name class_qn)
-                | Some (by_name : Names.Class_qn.t Common.SMap.t) ->
-                  Some (Common.SMap.add name class_qn by_name))
-              nested))
+            Nested_smap.add owner_key name class_qn nested))
     definitions_by_qn Common.SMap.empty

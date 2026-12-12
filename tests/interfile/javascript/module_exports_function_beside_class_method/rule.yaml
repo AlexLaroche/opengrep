@@ -1,0 +1,14 @@
+rules:
+  - id: module-exports-function-beside-class-method
+    languages: [js]
+    severity: ERROR
+    message: >
+      A function expression assigned to module.exports resolves when the
+      file also declares a class with a method.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

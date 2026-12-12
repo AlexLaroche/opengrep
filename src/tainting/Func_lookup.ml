@@ -597,11 +597,13 @@ let top_level_class_of_file (t : t) ~(file : string) (bare_name : string)
   match module_qn_of_file t file with
   | None -> None
   | Some (module_qn : Names.Module_qn.t) -> (
+    (* A function attribute, such as a function assigned to exports.Helper,
+       falls back to the class the file declares under that name. *)
     match module_attribute t module_qn bare_name with
     | Some (Attr_class (class_qn : Names.Class_qn.t))
     | Some (Attr_class_with_companion (class_qn, _)) -> Some class_qn
-    | Some (Attr_functions _)
     | Some (Attr_module _) -> None
+    | Some (Attr_functions _)
     | None -> (
       match Common.SMap.find_opt bare_name t.class_qn_by_definition with
       | None -> None

@@ -1,0 +1,14 @@
+rules:
+  - id: ts-exports-property-function-expression
+    languages: [ts]
+    severity: ERROR
+    message: >
+      A function expression assigned to exports.run in a TypeScript file is
+      the run export of a.ts.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

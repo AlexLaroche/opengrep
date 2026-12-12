@@ -1,0 +1,13 @@
+rules:
+  - id: exports-property-function-expression
+    languages: [js]
+    severity: ERROR
+    message: >
+      A function expression assigned to exports.run is the run export of a.js.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

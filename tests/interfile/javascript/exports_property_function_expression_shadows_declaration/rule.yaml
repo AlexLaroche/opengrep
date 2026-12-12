@@ -1,0 +1,14 @@
+rules:
+  - id: exports-property-function-expression-shadows-declaration
+    languages: [js]
+    severity: ERROR
+    message: >
+      lib.run is the function expression assigned to exports.run, not the
+      function declared with the same name in a.js.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

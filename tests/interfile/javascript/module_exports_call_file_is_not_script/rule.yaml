@@ -1,0 +1,13 @@
+rules:
+  - id: module-exports-call-file-is-not-script
+    languages: [js]
+    severity: ERROR
+    message: >
+      A file that assigns module.exports is a module even when the value binds nothing, so its helper does not bind in the script c.js.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

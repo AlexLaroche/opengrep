@@ -1,0 +1,13 @@
+rules:
+  - id: exports-variable-reassigned-is-not-exported
+    languages: [js]
+    severity: ERROR
+    message: >
+      After exports = {}, the exports variable holds an object that is not exported, so exports.run is not exported.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,13 @@
+rules:
+  - id: exports-variable-assigned-before-module-exports-stays-exported
+    languages: [js]
+    severity: ERROR
+    message: >
+      exports = module.exports = X assigns the exports variable too, so exports.run is still exported.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,13 @@
+rules:
+  - id: exports-property-arrow-function
+    languages: [js]
+    severity: ERROR
+    message: >
+      An arrow function assigned to exports.run is the run export of a.js.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

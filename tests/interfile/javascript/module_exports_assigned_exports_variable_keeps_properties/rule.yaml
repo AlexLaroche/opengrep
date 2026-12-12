@@ -1,0 +1,13 @@
+rules:
+  - id: module-exports-assigned-exports-variable-keeps-properties
+    languages: [js]
+    severity: ERROR
+    message: >
+      module.exports = exports keeps the exported object, so exports.run is still exported.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

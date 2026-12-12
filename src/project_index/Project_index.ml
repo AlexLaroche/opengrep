@@ -711,6 +711,8 @@ let build_project_call_graph (caps : < Cap.fork >)
   let attributes_by_module =
     timed "call graph: attributes by module" (fun () ->
       Func_index.build_attributes_by_module ~cfg ~dunder_all
+        ~function_expression_exports:
+          (Scope_module.function_expression_exports_of module_scope)
         ~exported:
           (match cfg.Index_lang_rules.unqualified_scope with
            | `Per_module ->

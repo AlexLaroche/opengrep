@@ -1,0 +1,13 @@
+rules:
+  - id: module-exports-assignment-drops-earlier-properties
+    languages: [js]
+    severity: ERROR
+    message: >
+      module.exports = { start } replaces the object that held the earlier exports.run.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
