@@ -1,0 +1,13 @@
+rules:
+  - id: exports-default-property-function-member
+    languages: [js]
+    severity: ERROR
+    message: >
+      m.default is the function expression assigned to exports.default.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

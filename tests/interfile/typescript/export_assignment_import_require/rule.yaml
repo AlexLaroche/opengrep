@@ -1,0 +1,13 @@
+rules:
+  - id: export-assignment-import-require
+    languages: [ts]
+    severity: ERROR
+    message: >
+      export = run makes run the module value, which import x = require gives.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

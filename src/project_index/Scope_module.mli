@@ -25,8 +25,7 @@ val exports_of : project_scope -> exports
 val class_aliases_of :
   project_scope -> (Names.Class_qn.t * string * Func_info.t list) list
 
-(* Per module, the exports that bind a definition, by exported name, other
-   than [default], the module value. *)
+(* Per module, the exports that bind a definition, by exported name. *)
 val definition_exports_of :
   project_scope -> Types.definition Common.SMap.t Common.SMap.t
 

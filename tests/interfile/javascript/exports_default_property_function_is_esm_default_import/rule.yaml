@@ -1,0 +1,13 @@
+rules:
+  - id: exports-default-property-function-is-esm-default-import
+    languages: [js]
+    severity: ERROR
+    message: >
+      The default import of a module that sets exports.default, as Babel output does, is that function.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

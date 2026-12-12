@@ -1,0 +1,13 @@
+rules:
+  - id: esm-default-export-namespace-member
+    languages: [js]
+    severity: ERROR
+    message: >
+      a.default of a namespace import is run, the default export, and not keep.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

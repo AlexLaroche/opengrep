@@ -568,6 +568,9 @@ and module_directive =
       * a_filename
       * import_attributes option
   | Export of tok * a_ident
+  (* export = foo (TypeScript): foo becomes the module value, as
+     module.exports = foo does *)
+  | ExportAssignment of tok * a_ident
   (* export * from 'foo'
      export * as bar from 'foo' *)
   | ReExportNamespace of

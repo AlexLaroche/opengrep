@@ -878,6 +878,9 @@ and module_directive x =
   | Export (t, v1) ->
       let v1 = name v1 in
       G.OtherDirective (("Export", t), [ G.I v1 ]) |> G.d
+  | ExportAssignment (t, v1) ->
+      let v1 = name v1 in
+      G.OtherDirective (("ExportAssignment", t), [ G.I v1 ]) |> G.d
 
 and namespace_region_stmts (ent : entity) (body : stmt option) : G.stmt list =
   let v1 = name ent.name in

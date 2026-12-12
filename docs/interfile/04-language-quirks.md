@@ -330,7 +330,9 @@ module as a fixpoint over the export rows of each file
 
 - `export` of a local identifier exports that identifier; a default
   export is the export `default`.
-- `module.exports = f` exports `f` as `default`, `module.exports = { a,
+- The module value, what `require` gives, is kept apart from the export
+  names: `module.exports = f` and TypeScript `export = f` (the directive
+  `ExportAssignment`) make `f` the module value, `module.exports = { a,
   b }` exports each field, and `exports.f = g` exports `g` as `f`
   (`tests/interfile/javascript/module_exports_default_fn/`,
   `tests/interfile/javascript/cjs_named_exports/`).
@@ -346,10 +348,13 @@ module as a fixpoint over the export rows of each file
   `exports_property_arrow_function/`,
   `module_exports_property_function_expression/`,
   `module_exports_function_beside_class_method/`).
-  The export `default` is the module value of `module.exports`.  An
-  assignment to the property `exports.default` or `module.exports.default`
-  binds `default` only when its value is a bare name
+  An assignment to the property `exports.default` exports its value as
+  `default`, as it does for any other property, and is not the module
+  value
   (`tests/interfile/javascript/exports_default_property_is_not_module_value/`,
+  `exports_default_property_name_is_not_module_value/`,
+  `exports_default_property_member/`,
+  `exports_default_property_function_member/`,
   `module_exports_default_property_keeps_module_value/`).
 - The last assignment to `exports.f` or `module.exports.f` in a file
   determines the export `f` (`Scope_module.last_assignments`), even when
@@ -390,13 +395,18 @@ module as a fixpoint over the export rows of each file
 
 `Scope_module.build` binds each import of a file to the export it refers
 to.  `import { X } from "./y"` binds `X` to the export `X` of `./y`, and
-`import X from "./y"` is an import of the export `default`
-(`tests/interfile/typescript/default_import_binds_class/`).  An import
-of a whole module (`import * as N from "./y"`, `const N =
-require("./y")`) makes `N` an alias of the module, so `N.f` resolves
-among the exports of `./y`, and binds `N` to the `default` export of
-the module when it has one
-(`tests/interfile/typescript/namespace_import_member/`,
+`import X from "./y"` is an import of the export `default`, and of the
+module value when `./y` exports no `default`, as the interop of Babel
+and TypeScript output gives
+(`tests/interfile/typescript/default_import_binds_class/`,
+`tests/interfile/javascript/exports_default_property_function_is_esm_default_import/`).
+An import of a whole module (`import * as N from "./y"`, `const N =
+require("./y")`, `import N = require("./y")`) makes `N` an alias of the
+module, so `N.f` and `N.default` resolve among the exports of `./y`, and
+binds `N` to the module value when it has one
+(`tests/interfile/typescript/export_assignment_import_require/`,
+`tests/interfile/javascript/esm_default_export_namespace_member/`,
+`tests/interfile/typescript/namespace_import_member/`,
 `tests/interfile/javascript/require_binds_module/`).  An export
 that binds a definition need not bind it under the name the module
 defines it by: a function expression has no such name, and

@@ -3072,14 +3072,15 @@ and export_statement (env : env) (x : CST.export_statement) : stmt list =
                 (from_clause env from_cl) names
           | None -> export_specifiers_local export_tok names)
       | `Export_EQ_exp_choice_auto_semi (v1, v2, v3, v4) ->
-          (* export = ZipCodeValidator; (TS/CommonJS export assignment), modeled
-           * like a default export of the expression. *)
+          (* export = ZipCodeValidator; (TS/CommonJS export assignment): the
+           * expression, bound like a default export, becomes the module
+           * value. *)
           let export_tok = token env v1 (* "export" *) in
           let teq = token env v2 (* "=" *) in
           let e = expression env v3 in
           let _v4 = semicolon env v4 in
           let def, n = Ast_js.mk_default_entity_def teq e in
-          [ DefStmt def; M (Export (export_tok, n)) ]
+          [ DefStmt def; M (ExportAssignment (export_tok, n)) ]
       | `Export_as_name_id_choice_auto_semi (v1, v2, v3, v4, v5) ->
           (* export as namespace mathLib; (UMD global). We record the exported
            * global name. *)

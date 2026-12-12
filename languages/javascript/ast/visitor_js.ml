@@ -540,7 +540,8 @@ let (mk_visitor : visitor_in -> visitor_out) =
         let t = v_tok t in
         let v1 = v_name v1 and v2 = v_filename v2 in
         v_option v_import_attributes v3
-    | Export (t, v1) ->
+    | Export (t, v1)
+    | ExportAssignment (t, v1) ->
         let t = v_tok t in
         let v1 = v_name v1 in
         ()

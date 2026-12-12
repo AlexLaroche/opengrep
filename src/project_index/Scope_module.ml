@@ -6,7 +6,13 @@ type export_target =
   | Exports_module of Names.Module_qn.t
   | Exports_object of Func_info.t list Common.SMap.t
 
-type exports = export_target Common.SMap.t Common.SMap.t
+(* Per module, the target of each export by its name ([names]), and the
+   module value, the target that module.exports holds ([values]): the
+   value that require gives. *)
+type exports = {
+  names : export_target Common.SMap.t Common.SMap.t;
+  values : export_target Common.SMap.t;
+}
 
 type export_row =
   | Export_name of { exported : string; local : string }
@@ -15,6 +21,8 @@ type export_row =
   | Export_star of Names.Module_qn.t
   | Export_functions of { exported : string; funcs : Func_info.t list }
   | Export_unbound of string
+  | Value_name of string
+  | Value_functions of Func_info.t list
 
 type file_rows = {
   fr_file : file_info;
@@ -69,12 +77,12 @@ let funcs_of_function_expression ~(own_funcs : Func_info.t list) (rhs : G.expr)
     defined_at ~own_funcs (Visit_function_defs.synth_lambda_il_name fdef)
   | _ -> []
 
-(* The rows of [lhs = rhs].  [default] stands for the module value of
-   module.exports: an assignment to the property exports.default binds it
-   only to a bare name.  Any other assignment to exports.f determines that
-   export, as the last assignment to it does in JavaScript, even when its
-   value gives no binding: [Export_unbound] keeps an earlier assignment of the
-   same file from binding it.  Once module.exports is assigned
+(* The rows of [lhs = rhs]: [module.exports = X] gives the module value,
+   or for an object literal X the export names of its fields, and an
+   assignment to exports.f determines that export, as the last
+   assignment to it does in JavaScript, even when its value gives no
+   binding: [Export_unbound] keeps an earlier assignment of the same file
+   from binding it.  Once module.exports is assigned
    ([exports_detached]), the exports variable holds an object that is no
    longer exported, so exports.f gives no row. *)
 let cjs_rows ~(own_funcs : Func_info.t list) ~(exports_detached : bool)
@@ -83,11 +91,10 @@ let cjs_rows ~(own_funcs : Func_info.t list) ~(exports_detached : bool)
   else
   let functions = funcs_of_function_expression ~own_funcs rhs in
   match (cjs_exports_object lhs, cjs_exported_name lhs, bare_name_of rhs) with
-  | true, _, Some (local : string) ->
-    [ Export_name { exported = "default"; local } ]
+  | true, _, Some (local : string) -> [ Value_name local ]
   | true, _, None -> (
     match functions with
-    | _ :: _ -> [ Export_functions { exported = "default"; funcs = functions } ]
+    | _ :: _ -> [ Value_functions functions ]
     | [] ->
       List.map
         (fun (((key : string), _), (local : string)) ->
@@ -95,12 +102,10 @@ let cjs_rows ~(own_funcs : Func_info.t list) ~(exports_detached : bool)
         (Imports.record_field_names rhs))
   | false, Some (exported : string), Some (local : string) ->
     [ Export_name { exported; local } ]
-  | false, Some (exported : string), None ->
-    if String.equal exported "default" then []
-    else (
-      match functions with
-      | _ :: _ -> [ Export_functions { exported; funcs = functions } ]
-      | [] -> [ Export_unbound exported ])
+  | false, Some (exported : string), None -> (
+    match functions with
+    | _ :: _ -> [ Export_functions { exported; funcs = functions } ]
+    | [] -> [ Export_unbound exported ])
   | false, None, _ -> []
 
 (* The value assigned by [stmt] when its target satisfies [target]. *)
@@ -136,6 +141,10 @@ let rows_of_stmt ~(own_funcs : Func_info.t list) ~(exports_detached : bool)
   | G.DirectiveStmt { G.d = G.OtherDirective (("Export", _), [ G.I (name, _) ]);
                       _ } ->
     [ Export_name { exported = name; local = name } ]
+  | G.DirectiveStmt
+      { G.d = G.OtherDirective (("ExportAssignment", _), [ G.I (name, _) ]);
+        _ } ->
+    [ Value_name name ]
   | G.ExprStmt ({ G.e = G.Assign (lhs, _, rhs); _ }, _) ->
     cjs_rows ~own_funcs ~exports_detached lhs rhs
   | _ -> []
@@ -200,7 +209,9 @@ let exported_of_row (row : export_row) : string option =
   | Export_module { exported; _ }
   | Export_functions { exported; _ }
   | Export_unbound (exported : string) -> Some exported
-  | Export_star _ -> None
+  | Export_star _
+  | Value_name _
+  | Value_functions _ -> None
 
 (* [rows] holds the last statement first: keep, for each export, the row of
    its last assignment. *)
@@ -311,14 +322,28 @@ let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
 let bound_in (exports : exports) (module_qn : Names.Module_qn.t)
     (name : string) : export_target option =
   Option.bind
-    (Common.SMap.find_opt (Names.Module_qn.to_string module_qn) exports)
+    (Common.SMap.find_opt (Names.Module_qn.to_string module_qn) exports.names)
     (Common.SMap.find_opt name)
 
+let module_value_of (exports : exports) (module_qn : Names.Module_qn.t)
+    : export_target option =
+  Common.SMap.find_opt (Names.Module_qn.to_string module_qn) exports.values
+
+(* The target of the import of [name] from a module: its export [name], or
+   for [default], when the module exports no such name, the module value.
+   That is the interop of Babel and TypeScript output, whose default import
+   reads the default property of a module that sets __esModule and the
+   module value of any other; Node gives the module value of a CommonJS
+   module in every case. *)
 let export_of_target (exports : exports) (target : Names.Module_qn.t)
     : export_target option =
   Option.bind (Names.Module_qn.split_last target)
     (fun ((module_qn : Names.Module_qn.t), (name : string)) ->
-      bound_in exports module_qn name)
+      match bound_in exports module_qn name with
+      | Some _ as found -> found
+      | None when String.equal name "default" ->
+        module_value_of exports module_qn
+      | None -> None)
 
 let import_target_of (fi : file_info) (name : string) : import option =
   List.find_opt
@@ -377,7 +402,7 @@ let module_level_name ~(definitions_by_qn : definition Common.SMap.t)
 
 let add_export (module_key : string) (name : string)
     (target : export_target) (exports : exports) : exports =
-  Nested_smap.add module_key name target exports
+  { exports with names = Nested_smap.add module_key name target exports.names }
 
 let one_pass ~(definitions_by_qn : definition Common.SMap.t)
     ~(value_alias_index : (string * string, G.expr) Hashtbl.t)
@@ -388,12 +413,27 @@ let one_pass ~(definitions_by_qn : definition Common.SMap.t)
       List.fold_left
         (fun ((exports : exports), (added : int))
              ((module_key : string), (row : export_row)) ->
-          let bind (name : string) (target : export_target option) =
+          (* The first binding of an export name or of the module value is
+             kept: rows come last assignment first. *)
+          let bind_if_absent ~(bound : bool) (add : export_target -> exports)
+              (target : export_target option) : exports * int =
             match target with
+            | Some (target : export_target) when not bound ->
+              (add target, added + 1)
+            | Some _
             | None -> (exports, added)
-            | Some (target : export_target) ->
-              if Nested_smap.mem module_key name exports then (exports, added)
-              else (add_export module_key name target exports, added + 1)
+          in
+          let bind (name : string) : export_target option -> exports * int =
+            bind_if_absent
+              ~bound:(Nested_smap.mem module_key name exports.names)
+              (fun (target : export_target) ->
+                add_export module_key name target exports)
+          in
+          let bind_value : export_target option -> exports * int =
+            bind_if_absent ~bound:(Common.SMap.mem module_key exports.values)
+              (fun (target : export_target) ->
+                { exports with
+                  values = Common.SMap.add module_key target exports.values })
           in
           match row with
           | Export_name { exported; local } ->
@@ -408,16 +448,24 @@ let one_pass ~(definitions_by_qn : definition Common.SMap.t)
           | Export_functions { exported; funcs } ->
             bind exported (Some (Exports_definition (Function_definitions funcs)))
           | Export_unbound _ -> (exports, added)
+          | Value_name (local : string) ->
+            bind_value
+              (module_level_name ~definitions_by_qn ~value_alias_index ~objects
+                 ~exports ~module_qn:(Names.Module_qn.of_string module_key)
+                 file.fr_file local)
+          | Value_functions (funcs : Func_info.t list) ->
+            bind_value (Some (Exports_definition (Function_definitions funcs)))
           | Export_star (target : Names.Module_qn.t) ->
             Common.SMap.fold
               (fun (name : string) (bound : export_target)
                    ((exports : exports), (added : int)) ->
                 if String.equal name "default" then (exports, added)
-                else if Nested_smap.mem module_key name exports then (exports, added)
+                else if Nested_smap.mem module_key name exports.names then
+                  (exports, added)
                 else (add_export module_key name bound exports, added + 1))
               (Option.value
                  (Common.SMap.find_opt (Names.Module_qn.to_string target)
-                    exports)
+                    exports.names)
                  ~default:Common.SMap.empty)
               (exports, added))
         (exports, added) file.fr_rows)
@@ -434,7 +482,7 @@ let build_exports ~(definitions_by_qn : definition Common.SMap.t)
     | exports, 0 -> exports
     | exports, _ -> fixpoint exports
   in
-  fixpoint Common.SMap.empty
+  fixpoint { names = Common.SMap.empty; values = Common.SMap.empty }
 
 let is_script (rows : file_rows) : bool =
   match rows.fr_file.fi_imports with
@@ -478,7 +526,7 @@ let entries_of_positioned (bindings : Scope_binding.positioned_binding list)
     entries bindings
 
 let exported_names (exports : exports) : unit Common.SMap.t Common.SMap.t =
-  Common.SMap.map (Common.SMap.map (fun _ -> ())) exports
+  Common.SMap.map (Common.SMap.map (fun _ -> ())) exports.names
 
 type project_scope = {
   pj_exports : exports;
@@ -489,7 +537,7 @@ type project_scope = {
 }
 
 let no_project_scope : project_scope =
-  { pj_exports = Common.SMap.empty;
+  { pj_exports = { names = Common.SMap.empty; values = Common.SMap.empty };
     pj_scripts = Common.SMap.empty;
     pj_script_files = Common.SMap.empty;
     pj_class_aliases = [];
@@ -583,25 +631,23 @@ let class_field_aliases ~(definitions_by_qn : definition Common.SMap.t)
       | _ -> [])
     fi.fi_observations
 
-(* Per module, the definition that each export other than [default], the
-   module value, binds, by export name, after re-exports and [export *] are
-   resolved: [exports.go = run] and [export { run as go }] bind run to
-   go. *)
+(* Per module, the definition that each export binds, by export name,
+   after re-exports and [export *] are resolved: [exports.go = run] and
+   [export { run as go }] bind run to go, and [exports.default = run] binds
+   run to default.  The module value is not an export name, so it is not
+   listed. *)
 let definition_exports (exports : exports)
     : definition Common.SMap.t Common.SMap.t =
   Common.SMap.map
     (fun (bound : export_target Common.SMap.t) ->
       Common.SMap.filter_map
-        (fun (name : string) (target : export_target) ->
+        (fun (_ : string) (target : export_target) ->
           match target with
-          | Exports_definition (definition : definition)
-            when not (String.equal name "default") ->
-            Some definition
-          | Exports_definition _
+          | Exports_definition (definition : definition) -> Some definition
           | Exports_module _
           | Exports_object _ -> None)
         bound)
-    exports
+    exports.names
 
 let definition_exports_of (scope : project_scope)
     : definition Common.SMap.t Common.SMap.t =
@@ -737,7 +783,7 @@ let build ~(scope : project_scope)
           | _, Binds_type -> (imported, class_files, aliases)
           | Imports.Named_binding { local; target }, Binds_module ->
             let bindings, files, _ =
-              match bound_in exports target "default" with
+              match module_value_of exports target with
               | Some (found : export_target) ->
                 binding_of_export ~pos local found
               | None -> ([], [], [])
