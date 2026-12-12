@@ -1,0 +1,13 @@
+rules:
+  - id: exports-property-renamed-member-not-own-function
+    languages: [js]
+    severity: ERROR
+    message: >
+      a.go is run, which exports.go binds, not the function go that a.js defines.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

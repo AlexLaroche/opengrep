@@ -397,16 +397,33 @@ require("./y")`) makes `N` an alias of the module, so `N.f` resolves
 among the exports of `./y`, and binds `N` to the `default` export of
 the module when it has one
 (`tests/interfile/typescript/namespace_import_member/`,
-`tests/interfile/javascript/require_binds_module/`).  A function
-expression that a module exports has no definition under the exported
-name, so `Func_index.build_attributes_by_module` adds every export whose
-last assignment is a function expression, other than `default`, to the
-attributes of the module.  It replaces a function the module declares
-under that name (`Scope_module.function_expression_exports`;
-`tests/interfile/javascript/exports_property_function_expression_shadows_declaration/`,
+`tests/interfile/javascript/require_binds_module/`).  An export
+that binds a definition need not bind it under the name the module
+defines it by: a function expression has no such name, and
+`exports.go = run`, `module.exports = { go: run }` and
+`export { run as go }` bind `run` to `go`.  So
+`Func_index.build_attributes_by_module` adds every export that binds a
+definition, other than `default`, to the attributes of the module,
+after re-exports are resolved (`Scope_module.definition_exports_of`;
+`tests/interfile/javascript/exports_property_renamed_member/`,
+`module_exports_object_renamed_member/`, `esm_export_renamed_member/`,
+`exports_property_class_member/`).  It replaces a function the module
+declares under that name
+(`tests/interfile/javascript/exports_property_function_expression_shadows_declaration/`,
+`exports_property_renamed_member_not_own_function/`,
 `require_default_property_not_followed/`) and a class of the same name:
 `lib.Helper` is the function assigned to `exports.Helper`
 (`tests/interfile/javascript/exports_property_function_is_not_class_of_same_name/`).
+Such an export adds a property of the module object and binds no name
+in the file of the module, so the lookups of a name written in that file
+read the attributes without these exports (`Func_lookup.own_attribute`):
+`Helper` in the file is the class the file declares although
+`exports.Helper = Other`, as a field type, a return type or a
+constructed class
+(`tests/interfile/javascript/exports_property_class_keeps_class_of_file/`,
+`exports_property_class_keeps_field_class_of_file/`,
+`exports_property_class_keeps_return_class_of_file/`,
+`exports_property_class_binds_no_name_in_file/`).
 The lookup of a class by its name in its own file
 (`Func_lookup.top_level_class_of_file`) falls back from a function
 attribute to the classes the file declares

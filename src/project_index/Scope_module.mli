@@ -25,9 +25,9 @@ val exports_of : project_scope -> exports
 val class_aliases_of :
   project_scope -> (Names.Class_qn.t * string * Func_info.t list) list
 
-(* Per module, the exports whose last assignment is a function expression
-   (exports.run = function () {}), by exported name, other than [default]. *)
-val function_expression_exports_of :
+(* Per module, the exports that bind a definition, by exported name, other
+   than [default], the module value. *)
+val definition_exports_of :
   project_scope -> Types.definition Common.SMap.t Common.SMap.t
 
 val exported_names : exports -> unit Common.SMap.t Common.SMap.t

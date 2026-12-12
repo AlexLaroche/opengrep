@@ -482,8 +482,6 @@ let exported_names (exports : exports) : unit Common.SMap.t Common.SMap.t =
 
 type project_scope = {
   pj_exports : exports;
-  pj_function_expression_exports :
-    definition Common.SMap.t Common.SMap.t;
   pj_scripts : Func_lookup.scope_entry list Common.SMap.t;
   pj_script_files : unit Common.SMap.t;
   pj_class_aliases : (Names.Class_qn.t * string * Func_info.t list) list;
@@ -492,7 +490,6 @@ type project_scope = {
 
 let no_project_scope : project_scope =
   { pj_exports = Common.SMap.empty;
-    pj_function_expression_exports = Common.SMap.empty;
     pj_scripts = Common.SMap.empty;
     pj_script_files = Common.SMap.empty;
     pj_class_aliases = [];
@@ -586,31 +583,29 @@ let class_field_aliases ~(definitions_by_qn : definition Common.SMap.t)
       | _ -> [])
     fi.fi_observations
 
-(* Per module, the exports whose last assignment is a function expression
-   (exports.run = function () {}), other than [default], the module value. *)
-let function_expression_exports (rows : file_rows list)
+(* Per module, the definition that each export other than [default], the
+   module value, binds, by export name, after re-exports and [export *] are
+   resolved: [exports.go = run] and [export { run as go }] bind run to
+   go. *)
+let definition_exports (exports : exports)
     : definition Common.SMap.t Common.SMap.t =
-  List.fold_left
-    (fun (found : definition Common.SMap.t Common.SMap.t) (file : file_rows) ->
-      List.fold_left
-        (fun (found : definition Common.SMap.t Common.SMap.t)
-             ((module_key : string), (row : export_row)) ->
-          match row with
-          | Export_functions { exported; funcs }
-            when not (String.equal exported "default") ->
-            Nested_smap.add module_key exported (Function_definitions funcs) found
-          | Export_functions _
-          | Export_name _
-          | Export_from _
-          | Export_module _
-          | Export_star _
-          | Export_unbound _ -> found)
-        found file.fr_rows)
-    Common.SMap.empty rows
+  Common.SMap.map
+    (fun (bound : export_target Common.SMap.t) ->
+      Common.SMap.filter_map
+        (fun (name : string) (target : export_target) ->
+          match target with
+          | Exports_definition (definition : definition)
+            when not (String.equal name "default") ->
+            Some definition
+          | Exports_definition _
+          | Exports_module _
+          | Exports_object _ -> None)
+        bound)
+    exports
 
-let function_expression_exports_of (scope : project_scope)
+let definition_exports_of (scope : project_scope)
     : definition Common.SMap.t Common.SMap.t =
-  scope.pj_function_expression_exports
+  definition_exports scope.pj_exports
 
 let build_project_scope ~(definitions_by_qn : definition Common.SMap.t)
     ~(value_alias_index : (string * string, G.expr) Hashtbl.t)
@@ -639,8 +634,6 @@ let build_project_scope ~(definitions_by_qn : definition Common.SMap.t)
     build_exports ~definitions_by_qn ~value_alias_index ~objects rows
   in
   { pj_exports = exports;
-    pj_function_expression_exports =
-      function_expression_exports rows;
     pj_objects = objects;
     pj_scripts = scripts;
     pj_script_files = script_files;

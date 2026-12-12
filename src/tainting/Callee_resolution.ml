@@ -1302,7 +1302,7 @@ let class_qn_in_module_of ~(func_lookup : Func_lookup.t)
   | None -> None
   | Some ((parent : Names.Class_qn.t), _) -> (
     match
-      Func_lookup.module_attribute func_lookup
+      Func_lookup.own_attribute func_lookup
         (Names.Module_qn.of_string (Names.Class_qn.to_string parent)) bare_name
     with
     | Some (Func_lookup.Attr_class (class_qn : Names.Class_qn.t))

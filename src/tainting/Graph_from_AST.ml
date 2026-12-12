@@ -792,6 +792,7 @@ let build_call_graph ~(lang : Lang.t) (ast : G.program)
     Func_lookup.create
       ~constructors:(Func_lookup.constructor_index_of_funcs ~lang funcs)
       ~module_attributes:Common.SMap.empty
+      ~own_attributes:Common.SMap.empty
       ~resolution_orders:Common.SMap.empty
       ~derived_orders:Common.SMap.empty
       ~class_qn_by_definition:Common.SMap.empty

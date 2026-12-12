@@ -42,6 +42,7 @@ type ctx = {
   definitions_by_qn : definition Common.SMap.t;
   companions : Func_lookup.companion_index;
   attributes_by_module : Func_lookup.module_attributes;
+  own_attributes : Func_lookup.module_attributes;
   dunder_all : (string, unit) Hashtbl.t Common.SMap.t;
   libraries : Scope_binding.libraries;
   resolution_orders : Func_lookup.resolution_orders;
@@ -547,7 +548,7 @@ let invocation_resolver ~(func_lookup : Func_lookup.t)
 let edges_for_file (ctx : ctx) (fi : file_info)
   : (Function_id.t * Function_id.t * Tok.t) list =
   let { lang; cfg; type_state; definitions_by_qn; companions;
-        attributes_by_module; dunder_all; libraries;
+        attributes_by_module; own_attributes; dunder_all; libraries;
         resolution_orders; derived_orders; project_classes;
         class_qn_by_definition;
         methods_by_class;
@@ -630,7 +631,7 @@ let edges_for_file (ctx : ctx) (fi : file_info)
           (Index_lang_rules.top_level_scope_is_project cfg)
         ~file_module_qn:
           (Func_lookup.file_module_index_of_hashtbl file_module_qn)
-        ~module_attributes:attributes_by_module
+        ~module_attributes:attributes_by_module ~own_attributes
         ~resolution_orders
         ~derived_orders
         ~project_classes
@@ -811,7 +812,7 @@ let edges_for_file (ctx : ctx) (fi : file_info)
           ~overload_groups:(Index_lang_rules.forms_overload_groups ~lang ~cfg)
           ~top_level_scope_is_project:
             (Index_lang_rules.top_level_scope_is_project cfg)
-          ~module_attributes:attributes_by_module
+          ~module_attributes:attributes_by_module ~own_attributes
           ~resolution_orders
           ~derived_orders
           ~project_classes

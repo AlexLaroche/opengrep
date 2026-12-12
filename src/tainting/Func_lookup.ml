@@ -260,6 +260,12 @@ type t = {
   scope_table : scope_table;
   own_modules : Names.Module_qn.t list;
   module_attributes : module_attributes;
+  own_attributes : module_attributes;
+      (** [module_attributes] without the exports that bind a definition
+          ([Scope_module.definition_exports_of]): such an export adds a
+          property of the module object and binds no name in its file, so
+          the lookup of a name written in the file of the module reads
+          this table. *)
   resolution_orders : resolution_orders;
   derived_orders : derived_orders;
   class_qn_by_definition : class_qn_by_definition;
@@ -328,6 +334,10 @@ let resolve_in_scope (t : t) ~(caller_parent_path : IL.name option list)
 let module_attribute (t : t) (qn : Names.Module_qn.t) (name : string)
     : module_attribute option =
   Common.SMap.find_opt name (attributes_of_module t.module_attributes qn)
+
+let own_attribute (t : t) (qn : Names.Module_qn.t) (name : string)
+    : module_attribute option =
+  Common.SMap.find_opt name (attributes_of_module t.own_attributes qn)
 
 let companion_of (t : t) (class_qn : Names.Class_qn.t)
     : Names.Class_qn.t option =
@@ -489,6 +499,7 @@ let empty = {
   scope_table = empty_scope_table;
   own_modules = [];
   module_attributes = Common.SMap.empty;
+  own_attributes = Common.SMap.empty;
   resolution_orders = Common.SMap.empty;
   derived_orders = Common.SMap.empty;
   class_qn_by_definition = Common.SMap.empty;
@@ -510,6 +521,7 @@ let create
     ?(companions : companion_index = Class_qn_map.empty)
     ?(project_classes : project_classes = Class_qn_map.empty)
     ~(module_attributes : module_attributes)
+    ~(own_attributes : module_attributes)
     ~(resolution_orders : resolution_orders)
     ~(derived_orders : derived_orders)
     ~(class_qn_by_definition : class_qn_by_definition)
@@ -531,6 +543,7 @@ let create
     scope_table;
     own_modules;
     module_attributes;
+    own_attributes;
     resolution_orders;
     derived_orders;
     class_qn_by_definition;
@@ -597,9 +610,9 @@ let top_level_class_of_file (t : t) ~(file : string) (bare_name : string)
   match module_qn_of_file t file with
   | None -> None
   | Some (module_qn : Names.Module_qn.t) -> (
-    (* A function attribute, such as a function assigned to exports.Helper,
-       falls back to the class the file declares under that name. *)
-    match module_attribute t module_qn bare_name with
+    (* A function attribute falls back to the class the file declares under
+       that name. *)
+    match own_attribute t module_qn bare_name with
     | Some (Attr_class (class_qn : Names.Class_qn.t))
     | Some (Attr_class_with_companion (class_qn, _)) -> Some class_qn
     | Some (Attr_module _) -> None

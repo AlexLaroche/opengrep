@@ -1,0 +1,13 @@
+rules:
+  - id: exports-property-class-keeps-return-class-of-file
+    languages: [js]
+    severity: ERROR
+    message: >
+      make returns the class Helper that a.js declares, although the module exports Other under that name.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

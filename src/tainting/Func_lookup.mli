@@ -121,6 +121,7 @@ val create :
   ?companions : companion_index ->
   ?project_classes : project_classes ->
   module_attributes : module_attributes ->
+  own_attributes : module_attributes ->
   resolution_orders : resolution_orders ->
   derived_orders : derived_orders ->
   class_qn_by_definition : class_qn_by_definition ->
@@ -144,6 +145,11 @@ val resolve_in_scope :
   t -> caller_parent_path:IL.name option list -> string -> scope_entry list
 
 val module_attribute :
+  t -> Names.Module_qn.t -> string -> module_attribute option
+
+(* The attribute of a module under a name, without the exports that bind a
+   definition: such an export binds no name in the file of the module. *)
+val own_attribute :
   t -> Names.Module_qn.t -> string -> module_attribute option
 
 val companion_of : t -> Names.Class_qn.t -> Names.Class_qn.t option

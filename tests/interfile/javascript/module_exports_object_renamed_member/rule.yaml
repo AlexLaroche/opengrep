@@ -1,0 +1,13 @@
+rules:
+  - id: module-exports-object-renamed-member
+    languages: [js]
+    severity: ERROR
+    message: >
+      a.go is the function that the property go of module.exports binds, run, and not keep, which another property binds.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

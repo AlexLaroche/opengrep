@@ -44,7 +44,7 @@ let build_attributes_by_module
     ~(cfg : Index_lang_rules.t)
     ~(dunder_all : (string, unit) Hashtbl.t Common.SMap.t)
     ~(exported : exported_names)
-    ~(function_expression_exports :
+    ~(definition_exports :
         Types.definition Common.SMap.t Common.SMap.t)
     ~(definitions_by_qn : Types.definition Common.SMap.t)
     ~(file_infos : Types.file_info list)
@@ -157,11 +157,11 @@ let build_attributes_by_module
         | None -> attributes)
       definitions_by_qn imported
   in
-  (* An export whose last assignment is a function expression (exports.run =
-     function () {}) is an attribute although the module defines no function
-     under that name.  It replaces a function or a class of the module with
+  (* An export that binds a definition ([Scope_module.definition_exports])
+     is an attribute under the export name, although the module may define
+     nothing under it.  It replaces a function or a class of the module with
      that name. *)
-  let with_function_expression_exports =
+  let with_definition_exports =
     Common.SMap.fold
       (fun (module_key : string) (bound : Types.definition Common.SMap.t)
            (attributes : Func_lookup.module_attributes) ->
@@ -170,7 +170,7 @@ let build_attributes_by_module
                (attributes : Func_lookup.module_attributes) ->
             add module_key name (attribute_of definition) attributes)
           bound attributes)
-      function_expression_exports with_own_definitions
+      definition_exports with_own_definitions
   in
   let star_targets : (string * Names.Module_qn.t) list =
     if not imports_bind_attributes then []
@@ -210,7 +210,7 @@ let build_attributes_by_module
     | attributes, 0 -> attributes
     | attributes, _ -> fixpoint attributes
   in
-  fixpoint with_function_expression_exports
+  fixpoint with_definition_exports
 
 let has_receiver_parameter (func : FA.func_info) : bool =
   match Tok.unbracket func.Func_info.fdef.G.fparams with

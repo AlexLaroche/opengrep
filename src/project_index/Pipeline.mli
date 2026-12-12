@@ -25,6 +25,7 @@ type ctx = {
   definitions_by_qn : definition Common.SMap.t;
   companions : Func_lookup.companion_index;
   attributes_by_module : Func_lookup.module_attributes;
+  own_attributes : Func_lookup.module_attributes;
   dunder_all : (string, unit) Hashtbl.t Common.SMap.t;
   libraries : Scope_binding.libraries;
   resolution_orders : Func_lookup.resolution_orders;

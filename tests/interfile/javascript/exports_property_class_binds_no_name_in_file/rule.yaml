@@ -1,0 +1,13 @@
+rules:
+  - id: exports-property-class-binds-no-name-in-file
+    languages: [js]
+    severity: ERROR
+    message: >
+      exports.Shape = Kind binds no name Shape in a.js, so new Shape() there is not Kind.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

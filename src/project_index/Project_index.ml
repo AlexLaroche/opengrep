@@ -708,31 +708,43 @@ let build_project_call_graph (caps : < Cap.fork >)
           by_class)
       methods_by_class (Scope_module.class_aliases_of module_scope)
   in
+  let exported : Func_index.exported_names =
+    match cfg.Index_lang_rules.unqualified_scope with
+    | `Per_module ->
+      Func_index.Only_exported_names
+        (Scope_module.exported_names (Scope_module.exports_of module_scope))
+    | `Per_project ->
+      if cfg.Index_lang_rules.module_is_returned_value then
+        Func_index.Only_exported_names Common.SMap.empty
+      else Func_index.Every_definition_is_an_attribute
+    | `Per_file
+    | `Per_crate
+    | `Per_constant_path
+    | `Per_directory
+    | `Per_go_package
+    | `Per_package
+    | `Per_namespace
+    | `Per_translation_unit ->
+      Func_index.Every_definition_is_an_attribute
+  in
+  let attributes_with
+      (definition_exports : Types.definition Common.SMap.t Common.SMap.t)
+      : Func_lookup.module_attributes =
+    Func_index.build_attributes_by_module ~cfg ~dunder_all ~exported
+      ~definition_exports ~definitions_by_qn ~file_infos:indexed_files
+  in
+  let definition_exports = Scope_module.definition_exports_of module_scope in
   let attributes_by_module =
     timed "call graph: attributes by module" (fun () ->
-      Func_index.build_attributes_by_module ~cfg ~dunder_all
-        ~function_expression_exports:
-          (Scope_module.function_expression_exports_of module_scope)
-        ~exported:
-          (match cfg.Index_lang_rules.unqualified_scope with
-           | `Per_module ->
-             Func_index.Only_exported_names
-               (Scope_module.exported_names
-                  (Scope_module.exports_of module_scope))
-           | `Per_project ->
-             if cfg.Index_lang_rules.module_is_returned_value then
-               Func_index.Only_exported_names Common.SMap.empty
-             else Func_index.Every_definition_is_an_attribute
-           | `Per_file
-           | `Per_crate
-           | `Per_constant_path
-           | `Per_directory
-           | `Per_go_package
-           | `Per_package
-           | `Per_namespace
-           | `Per_translation_unit ->
-             Func_index.Every_definition_is_an_attribute)
-        ~definitions_by_qn ~file_infos:indexed_files)
+      attributes_with definition_exports)
+  in
+  (* The attributes without the exports that bind a definition, which only
+     a project scope of modules holds. *)
+  let own_attributes =
+    if Common.SMap.is_empty definition_exports then attributes_by_module
+    else
+      timed "call graph: own attributes by module" (fun () ->
+        attributes_with Common.SMap.empty)
   in
   let pipeline_ctx : Pipeline.ctx =
     { Pipeline.lang;
@@ -741,6 +753,7 @@ let build_project_call_graph (caps : < Cap.fork >)
       definitions_by_qn;
       companions;
       attributes_by_module;
+      own_attributes;
       namespace_scope_bindings =
         timed "call graph: namespace bindings" (fun () ->
           match cfg.Index_lang_rules.unqualified_scope with
