@@ -1,0 +1,13 @@
+rules:
+  - id: comma-callee-with-function-argument-has-no-receiver
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call of (0, o.m) with a function argument calls m without o as its receiver.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

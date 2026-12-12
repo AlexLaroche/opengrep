@@ -1,0 +1,12 @@
+rules:
+  - id: comma-callee-member-has-no-receiver
+    languages: [js]
+    severity: ERROR
+    message: A call of (0, o.m) calls m without o as this.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

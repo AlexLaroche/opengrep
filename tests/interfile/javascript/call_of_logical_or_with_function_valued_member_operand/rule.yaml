@@ -1,0 +1,13 @@
+rules:
+  - id: call-of-logical-or-with-function-valued-member-operand
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call of (a || o.cb) calls the function that the field cb holds.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

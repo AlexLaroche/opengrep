@@ -137,6 +137,11 @@ type env = {
   class_name : string option;
       (** Class name if we're analyzing a method, None for standalone functions
       *)
+  calls_member_value : bool;
+      (** Whether the call under analysis calls the value of a sequence
+          [(0, o.m)] or of an operand of [a || o.m], so that, where
+          [Lang_config.member_value_binds_receiver] does not hold, [m] is
+          called without a receiver: see [callee_of_member_value]. *)
 }
 
 (*****************************************************************************)
@@ -2251,6 +2256,43 @@ let resolve_preserved_to_sink_in_call env ~callee ~arg ~arg_offset
         ];
       (taints_acc, shape_acc, lval_env)
 
+(* The callee whose base a signature binds to [this] in a call of the value
+   of [o.m], not of the member access itself: where that value is not bound
+   to [o] ([Lang_config.member_value_binds_receiver]), [m] is called without
+   a receiver, so the base is an undefined value, of which no variable holds
+   the fields that the signature of [m] reads or writes on [this]. The
+   signature is looked up, and the taint of the function value read, on
+   [o.m] itself. A member of [this] keeps [this], which
+   [Sig_inst.callee_on_enclosing_this] reads from the origin of the callee.
+   That holds for an arrow function field and for a method that the
+   constructor binds to [this], whose [this] is the instance in any call.
+   For another method it does not: its access to a field of [this] throws
+   in strict code, and elsewhere reads or writes a field of the global
+   object, which the analysis treats as a field of the instance. *)
+let callee_of_member_value (env : env) (callee : IL.exp) : IL.exp =
+  match callee.e with
+  | Fetch { rev_offset = ({ o = Dot m; _ } as method_offset) :: _; _ }
+    when not (Lang_config.member_value_binds_receiver env.taint_inst.lang) ->
+      let undefined =
+        { e = Literal (G.Undefined (snd m.ident)); eorig = NoOrig }
+      in
+      { callee with
+        e = Fetch { base = Mem undefined; rev_offset = [ method_offset ] } }
+  | _ -> callee
+
+(* The callee whose base a signature applied at the call under analysis
+   binds to [this]. *)
+let receiver_callee (env : env) (callee : IL.exp) : IL.exp =
+  if env.calls_member_value then callee_of_member_value env callee
+  else callee
+
+(* Whether [instr] calls the value of a sequence, as in [(0, o.m)(x)], which
+   [AST_to_IL] lowers to a call of its last expression. *)
+let calls_value_of_sequence (instr : IL.instr) : bool =
+  match instr.iorig with
+  | SameAs { G.e = G.Call ({ G.e = G.Seq _; _ }, _); _ } -> true
+  | _ -> false
+
 (* This function is consuming the taint signature of a function to determine
    a few things:
    1) What is the status of taint in the current environment, after the function
@@ -2271,7 +2313,8 @@ let apply_signature env fun_exp args
     Sig_inst.instantiate_function_signature ~lang:env.taint_inst.lang
       ~max_offset:(poly_offset_bound env fun_exp)
       ~outer_params:env.func.il_params env.lval_env fun_sig
-      ~callee:fun_exp ~args:(Some args) args_taints
+      ~callee:(receiver_callee env fun_exp)
+      ~args:(Some args) args_taints
       ~lookup_sig:(lookup_signature env) ()
   in
   let* call_effects = invoke_inst () in
@@ -2692,11 +2735,7 @@ let rec check_function_call (env : env) (fun_exp : IL.exp)
       | _ -> check_function_call_by_lookup env fun_exp args args_taints ())
 
 (* The operands of a callee [a || f] that the call may call, as in
-   [Graph_from_AST.operand_callees]. Where the value of [o.m] is not bound
-   to [o] ([Lang_config.member_value_binds_receiver]), the operand [o.m] is
-   called without receiver: its base is an undefined value, of which no
-   variable holds the fields that the signature of [m] reads or writes on
-   [this]. *)
+   [Graph_from_AST.operand_callees]. *)
 and operand_callees (env : env) (callee : IL.exp) : IL.exp list =
   match callee.e with
   | Operator ((op, _), operands)
@@ -2705,13 +2744,6 @@ and operand_callees (env : env) (callee : IL.exp) : IL.exp list =
       |> List.map IL_helpers.exp_of_arg
       |> Lang_config.callable_operands op
       |> List.concat_map (operand_callees env)
-  | Fetch { rev_offset = ({ o = Dot m; _ } as method_offset) :: _; _ }
-    when not (Lang_config.member_value_binds_receiver env.taint_inst.lang) ->
-      let undefined =
-        { e = Literal (G.Undefined (snd m.ident)); eorig = NoOrig }
-      in
-      [ { callee with
-          e = Fetch { base = Mem undefined; rev_offset = [ method_offset ] } } ]
   | _ -> [ callee ]
 
 (* A call of [a || f]: it calls the value of one of the operands, so its
@@ -2727,7 +2759,10 @@ and operand_calls (env : env) (operands : IL.exp list)
     operands
     |> List.map (fun (operand : IL.exp) ->
            if callee_definition_is_constructor env operand then None
-           else check_function_call env operand args args_taints ())
+           else
+             check_function_call
+               { env with calls_member_value = true }
+               operand args args_taints ())
   in
   if List.for_all Option.is_none results then None
   else
@@ -2866,7 +2901,7 @@ let call_with_intrafile lval_opt e env args instr =
                      ~lang:env.taint_inst.lang
                      ~max_offset:(poly_offset_bound env inner_e)
                      ~outer_params:env.func.il_params env.lval_env
-                     fun_sig ~callee:inner_e
+                     fun_sig ~callee:(receiver_callee env inner_e)
                      ~args:(Some [ lambda_arg ]) args_taints
                      ~lookup_sig:(lookup_signature env) ()
                  with
@@ -3199,6 +3234,11 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
              * before dataflow analysis and added to object_mappings. *)
             (Taints.empty, Bot, env.lval_env))
     | Call (lval_opt, e, args) ->
+        let env =
+          if calls_value_of_sequence instr then
+            { env with calls_member_value = true }
+          else env
+        in
         let intrafile = env.taint_inst.options.taint_intrafile in
         if intrafile then call_with_intrafile lval_opt e env args instr
         else
@@ -4107,6 +4147,7 @@ and fixpoint_aux taint_inst func ?(needed_vars = IL.NameSet.empty)
       needed_vars;
       effects_acc = ref Effects.empty;
       did_self_recurse = ref false;
+      calls_member_value = false;
       signature_db;
       builtin_signature_db;
       call_graph;
@@ -4312,6 +4353,7 @@ and (fixpoint :
           lval_env = enhanced_in_env;
           effects_acc = ref Effects.empty;
           did_self_recurse = ref false;
+          calls_member_value = false;
           signature_db;
           builtin_signature_db;
           call_graph;

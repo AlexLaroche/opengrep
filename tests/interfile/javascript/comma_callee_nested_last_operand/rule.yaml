@@ -1,0 +1,14 @@
+rules:
+  - id: comma-callee-nested-last-operand
+    languages: [js]
+    severity: ERROR
+    message: >
+      The value of (0, (a.hidden, a.run)) is that of its last operand, the
+      value of (a.hidden, a.run), so a call of it calls run and not hidden.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

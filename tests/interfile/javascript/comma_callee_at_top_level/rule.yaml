@@ -1,0 +1,13 @@
+rules:
+  - id: comma-callee-at-top-level
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call of (a.hidden, a.run) at the top level of a module calls run and not hidden.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

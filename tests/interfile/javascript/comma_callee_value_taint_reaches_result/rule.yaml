@@ -1,0 +1,13 @@
+rules:
+  - id: comma-callee-value-taint-reaches-result
+    languages: [js]
+    severity: ERROR
+    message: >
+      The result of a call of (0, t.m) holds the taint of the function value t.m, as that of t.m() does.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

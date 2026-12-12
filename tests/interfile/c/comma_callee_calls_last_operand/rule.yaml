@@ -1,0 +1,14 @@
+rules:
+  - id: comma-callee-calls-last-operand
+    languages: [c]
+    message: >
+      The value of a comma expression is its last operand, so a call of
+      (hidden, run) calls run and not hidden.
+    severity: ERROR
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

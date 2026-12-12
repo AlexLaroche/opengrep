@@ -1,0 +1,13 @@
+rules:
+  - id: comma-callee-function-valued-member
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call of (0, o.cb) calls the function that the field cb holds.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

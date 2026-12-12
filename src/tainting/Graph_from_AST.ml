@@ -165,6 +165,21 @@ let callee_with_member_identifier ~(lang : Lang.t) (callee : G.expr) : G.expr =
       | None -> callee)
   | _ -> callee
 
+(* The expression whose value a sequence [(a, f)] has: its last one, as
+   [AST_to_IL] lowers it, or the value of that one when it is a sequence
+   too, as in [(0, (a, f))]. *)
+let rec sequence_value (e : G.expr) : G.expr =
+  match e.G.e with
+  | G.Seq (xs : G.expr list) -> (
+      match List_.last_opt xs with
+      | Some (last : G.expr) -> sequence_value last
+      | None -> e)
+  | _ -> e
+
+(* The callee of a call of [callee], as [AST_to_IL] lowers it. *)
+let lowered_callee ~(lang : Lang.t) (callee : G.expr) : G.expr =
+  callee_with_member_identifier ~lang (sequence_value callee)
+
 (* The variables that a function defines directly, outside its nested
    functions, and that constant propagation marks final: declared constant,
    or in JS/TS assigned once. *)
@@ -298,7 +313,7 @@ let callable_operands_of_callee ~(lang : Lang.t) (callee : G.expr) :
       args
       |> List.filter_map (fun (arg : G.argument) ->
              match arg with
-             | G.Arg (operand : G.expr) -> Some operand
+             | G.Arg (operand : G.expr) -> Some (sequence_value operand)
              | _ -> None)
       |> Lang_config.callable_operands op
       |> Option.some
@@ -559,7 +574,7 @@ let extract_calls ~(lang : Lang.t)
         match e.G.e with
         | G.Call ({ e = G.IdSpecial (G.Op _, _); _ }, _) -> acc
         | G.Call (callee, args) ->
-          let callee = callee_with_member_identifier ~lang callee in
+          let callee = lowered_callee ~lang callee in
           let (_, args_list, _) = args in
           let cbs = collect_callbacks e.G.e callee args in
           let callbacks = cbs @ callbacks in
@@ -710,7 +725,7 @@ let extract_toplevel_calls ~(lang : Lang.t)
   Walker.fold_exprs_in_program ~skip_nested_fdefs:true (fun acc e ->
     match e.G.e with
     | G.Call (callee, args) ->
-      let callee = callee_with_member_identifier ~lang callee in
+      let callee = lowered_callee ~lang callee in
       let callee, args_list =
         let _, args_list, _ = args in
         match AST_generic_helpers.call_of_shell_command callee args_list with

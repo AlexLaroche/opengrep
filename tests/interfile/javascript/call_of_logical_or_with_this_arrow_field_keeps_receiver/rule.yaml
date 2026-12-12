@@ -1,0 +1,13 @@
+rules:
+  - id: call-of-logical-or-with-this-arrow-field-keeps-receiver
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call of (a || this.put), where put is an arrow function field, writes the fields of this.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
