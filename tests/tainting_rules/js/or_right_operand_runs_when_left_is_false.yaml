@@ -1,0 +1,13 @@
+rules:
+  - id: or-right-operand-runs-when-left-is-false
+    severity: WARNING
+    message: >-
+      The right operand of || runs only when the left one tests false, so a sink
+      there is unreachable after a true left operand.
+    languages:
+      - javascript
+    mode: taint
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
