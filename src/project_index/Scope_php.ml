@@ -38,7 +38,8 @@ let import_binds_kind (imp : import)
   | Types.Binds_function, Class_definition _
   | Types.Binds_constant, _
   | Types.Binds_type, _
-  | Types.Binds_module, _ -> false
+  | Types.Binds_module, _
+  | Types.Binds_module_with_default, _ -> false
 
 let build
     ~(definitions_by_qn : definition Common.SMap.t)

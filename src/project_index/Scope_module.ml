@@ -12,7 +12,14 @@ type export_target =
 type exports = {
   names : export_target Common.SMap.t Common.SMap.t;
   values : export_target Common.SMap.t;
+  (* The modules that are ES modules: ES module source, or CommonJS that
+     sets __esModule, as Babel and TypeScript output of ES modules does. *)
+  es_modules : unit Common.SMap.t;
 }
+
+let empty_exports : exports =
+  { names = Common.SMap.empty; values = Common.SMap.empty;
+    es_modules = Common.SMap.empty }
 
 type export_row =
   | Export_name of { exported : string; local : string }
@@ -23,11 +30,15 @@ type export_row =
   | Export_unbound of string
   | Value_name of string
   | Value_functions of Func_info.t list
+  (* The exported object holds a true __esModule marker, or the module is
+     ES module source. *)
+  | Es_module_marker
 
 type file_rows = {
   fr_file : file_info;
   fr_rows : (string * export_row) list;
   fr_assigns_exports : bool;
+  fr_es_module : bool;
   fr_objects : (string * string * Func_info.t list Common.SMap.t) list;
 }
 
@@ -170,6 +181,65 @@ let module_exports_assignment (stmt : G.stmt) : G.stmt =
     else stmt
   | _ -> stmt
 
+(* [e] is the literal true *)
+let is_true (e : G.expr) : bool =
+  match e.G.e with
+  | G.L (G.Bool (true, _)) -> true
+  | _ -> false
+
+(* [stmt] sets the __esModule marker of Babel and TypeScript output on the
+   exported object, [Object.defineProperty(exports, "__esModule",
+   { value: true })] or [exports.__esModule = true]; once the exports
+   variable is detached, [exports.__esModule = true] sets the property on
+   another object. *)
+let sets_es_module_marker ~(exports_detached : bool) (stmt : G.stmt) : bool =
+  let is_exported_object (e : G.expr) : bool =
+    cjs_exports_object e || (is_exports_variable e && not exports_detached)
+  in
+  match stmt.G.s with
+  | G.ExprStmt
+      ( { G.e =
+            G.Call
+              ( { G.e =
+                    G.DotAccess
+                      ( { G.e = G.N (G.Id (("Object", _), _)); _ }, _,
+                        G.FN (G.Id (("defineProperty", _), _)) );
+                  _ },
+                ( _,
+                  [ G.Arg (target : G.expr);
+                    G.Arg { G.e = G.L (G.String (_, ("__esModule", _), _)); _ };
+                    G.Arg { G.e = G.Record (_, fields, _); _ } ],
+                  _ ) );
+          _ },
+        _ ) ->
+    is_exported_object target
+    && List.exists
+         (fun (field : G.field) ->
+           match field with
+           | G.F
+               { G.s =
+                   G.DefStmt
+                     ( { G.name = G.EN (G.Id (("value", _), _)); _ },
+                       G.FieldDefColon { G.vinit = Some (value : G.expr); _ } );
+                 _ } -> is_true value
+           | G.F _ -> false)
+         fields
+  | G.ExprStmt
+      ({ G.e = G.Assign ((lhs : G.expr), _, (value : G.expr)); _ }, _) -> (
+    match property_access lhs with
+    | Some ((receiver : G.expr), "__esModule") ->
+      is_exported_object receiver && is_true value
+    | Some _
+    | None -> false)
+  | _ -> false
+
+(* [stmt] is an ES export; outside a namespace, it makes its file ES
+   module source. *)
+let is_es_export (stmt : G.stmt) : bool =
+  match stmt.G.s with
+  | G.DirectiveStmt { G.d = G.OtherDirective (("Export", _), _); _ } -> true
+  | _ -> false
+
 let rows_of_stmt ~(own_funcs : Func_info.t list) ~(exports_detached : bool)
     (stmt : G.stmt) : export_row list =
   match stmt.G.s with
@@ -246,7 +316,8 @@ let exported_of_row (row : export_row) : string option =
   | Export_unbound (exported : string) -> Some exported
   | Export_star _
   | Value_name _
-  | Value_functions _ -> None
+  | Value_functions _
+  | Es_module_marker -> None
 
 (* [rows] holds the last statement first: keep, for each export, the row of
    its last assignment. *)
@@ -285,7 +356,7 @@ let value_rows_of_property ~(key : string)
   | Some
       ( _,
         ( Export_from _ | Export_module _ | Export_unbound _ | Export_star _
-        | Value_name _ | Value_functions _ ) )
+        | Value_name _ | Value_functions _ | Es_module_marker ) )
   | None -> []
 
 let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
@@ -326,7 +397,17 @@ let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
         (* Once the exports variable is detached, [exports.f] reads an
            object other than the one the rows describe, so
            [module.exports = exports.f] gives no row. *)
+        (* An export inside a namespace is no export of the module. *)
+        let marker =
+          if
+            sets_es_module_marker ~exports_detached assignment
+            || (List.is_empty namespace_scopes && is_es_export stmt)
+          then [ Es_module_marker ]
+          else []
+        in
         let own_rows =
+          marker
+          @
           match module_value with
           | Some (value : G.expr)
             when exports_detached && exports_variable_property value -> []
@@ -382,14 +463,34 @@ let rows_of_file ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t)
           | Imports.Named_binding { local; target }, Binds_any ->
             Some (module_key, Export_from { exported = local; target })
           | Imports.Named_binding _, (Binds_function | Binds_constant
-                                     | Binds_type) -> None))
+                                     | Binds_type
+                                     | Binds_module_with_default) -> None))
       fi.fi_imports
   in
   let rows, assigns_exports, objects =
     walk [] ~exports_detached:false ([], false, []) fi.fi_ast
   in
+  let es_module =
+    List.exists
+      (fun ((_ : string), (row : export_row)) ->
+        match row with
+        | Es_module_marker -> true
+        | Export_name _ | Export_from _ | Export_module _ | Export_functions _
+        | Export_unbound _ | Export_star _ | Value_name _ | Value_functions _ ->
+          false)
+      rows
+    || List.exists
+         (fun (imp : import) ->
+           match imp.im_role with
+           | Role_reexports -> true
+           | Role_binds
+           | Role_binds_and_reexports -> false)
+         fi.fi_imports
+  in
   { fr_file = fi; fr_rows = from_imports @ last_assignments rows;
-    fr_assigns_exports = assigns_exports; fr_objects = objects }
+    fr_assigns_exports = assigns_exports;
+    fr_es_module = es_module;
+    fr_objects = objects }
 
 let bound_in (exports : exports) (module_qn : Names.Module_qn.t)
     (name : string) : export_target option =
@@ -458,6 +559,8 @@ let module_level_name ~(definitions_by_qn : definition Common.SMap.t)
         | Some (imp : import) -> (
           match imp.im_binds with
           | Binds_module -> Some (Exports_module imp.im_target)
+          (* The helper's value is the module or an object around it. *)
+          | Binds_module_with_default
           | Binds_type -> None
           | Binds_any
           | Binds_function
@@ -519,7 +622,8 @@ let one_pass ~(definitions_by_qn : definition Common.SMap.t)
             bind exported (Some (Exports_module target))
           | Export_functions { exported; funcs } ->
             bind exported (Some (Exports_definition (Function_definitions funcs)))
-          | Export_unbound _ -> (exports, added)
+          | Export_unbound _
+          | Es_module_marker -> (exports, added)
           | Value_name (local : string) ->
             bind_value
               (module_level_name ~definitions_by_qn ~value_alias_index ~objects
@@ -554,7 +658,17 @@ let build_exports ~(definitions_by_qn : definition Common.SMap.t)
     | exports, 0 -> exports
     | exports, _ -> fixpoint exports
   in
-  fixpoint { names = Common.SMap.empty; values = Common.SMap.empty }
+  let es_modules =
+    List.fold_left
+      (fun (es_modules : unit Common.SMap.t) (file : file_rows) ->
+        if file.fr_es_module then
+          Common.SMap.add
+            (Names.Module_qn.to_string file.fr_file.fi_module_path) ()
+            es_modules
+        else es_modules)
+      Common.SMap.empty rows
+  in
+  fixpoint { empty_exports with es_modules }
 
 let is_script (rows : file_rows) : bool =
   match rows.fr_file.fi_imports with
@@ -609,7 +723,7 @@ type project_scope = {
 }
 
 let no_project_scope : project_scope =
-  { pj_exports = { names = Common.SMap.empty; values = Common.SMap.empty };
+  { pj_exports = empty_exports;
     pj_scripts = Common.SMap.empty;
     pj_script_files = Common.SMap.empty;
     pj_class_aliases = [];
@@ -862,6 +976,33 @@ let build ~(scope : project_scope)
             in
             (bindings @ imported, files @ class_files,
              (local, target) :: aliases)
+          | Imports.Named_binding { local; target }, Binds_module_with_default
+            ->
+            (* The local is no module value: the helper returns the module
+               or an object around it. *)
+            let default, files =
+              match
+                ( Common.SMap.mem (Names.Module_qn.to_string target)
+                    exports.es_modules,
+                  module_value_of exports target )
+              with
+              | true, (Some _ | None) -> (Func_lookup.Default_export, [])
+              | false, Some (found : export_target) ->
+                let bindings, files, _ = binding_of_export ~pos local found in
+                ( Func_lookup.Default_value
+                    (List.concat_map
+                       (fun (binding : Scope_binding.positioned_binding) ->
+                         binding.Scope_binding.pb_kinds)
+                       bindings),
+                  files )
+              | false, None -> (Func_lookup.Default_module, [])
+            in
+            ({ Scope_binding.pb_pos = pos; pb_name = local; pb_parent_path = [];
+               pb_kinds =
+                 [ Func_lookup.Scope_module_with_default
+                     { module_qn = target; default } ] }
+             :: imported,
+             files @ class_files, (local, target) :: aliases)
           | Imports.Named_binding { local; target },
             (Binds_any | Binds_function | Binds_constant) -> (
             match export_of_target exports target with

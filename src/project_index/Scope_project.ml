@@ -58,7 +58,8 @@ let build ~(cfg : Index_lang_rules.t)
         | Binds_any
         | Binds_function
         | Binds_constant
-        | Binds_type -> None)
+        | Binds_type
+        | Binds_module_with_default -> None)
       fi.fi_imports
   in
   Func_lookup.scope_table_shadowing

@@ -157,6 +157,12 @@ type t = {
   object_members_bind_in_namespace : bool;
   dict_literal_is_object_definition : bool;
   module_is_returned_value : bool;
+  (* Functions whose call on [require(x)] has the value of module x for
+     the index: the interop helpers that Babel ([_interopRequireDefault],
+     [_interopRequireWildcard]) and TypeScript ([__importDefault],
+     [__importStar]) emit, called bare or as a member of a helper module
+     such as tslib. *)
+  require_wrappers : string list;
   companion_object_has_own_name : bool;
   unaliased_import_binds : unaliased_import_local;
   hiding_alias : string option;
@@ -412,6 +418,7 @@ let default : t = {
   object_members_bind_in_namespace = false;
   dict_literal_is_object_definition = false;
   module_is_returned_value = false;
+  require_wrappers = [];
   companion_object_has_own_name = false;
   unaliased_import_binds = First_segment_binds;
   hiding_alias = None;
@@ -681,6 +688,9 @@ let candidates_of_base (base_path : Fpath.t) : string list =
   @ List.map index_under source_exts
 
 let typescript : t = { default with
+  require_wrappers =
+    [ "_interopRequireDefault"; "_interopRequireWildcard"; "__importDefault";
+      "__importStar" ];
   walks_inheritance = true;
   include_anonymous_funcs = false;
   specifiers_name_files = true;

@@ -242,6 +242,7 @@ let collect_imports ~(cfg : Index_lang_rules.t)
       let binds =
         match (attr_binds, cfg.Index_lang_rules.unqualified_scope) with
         | Binds_type, _ -> Binds_type
+        | Binds_module_with_default, _ -> Binds_module_with_default
         | (Binds_any | Binds_function | Binds_constant | Binds_module),
           `Per_module -> Binds_module
         | _, (`Per_file | `Per_crate | `Per_constant_path | `Per_directory
@@ -303,6 +304,13 @@ let collect_imports ~(cfg : Index_lang_rules.t)
       (List.fold_left (collect_clojure_ns_form ~tok) st exprs, hiding)
     | _ -> (st, hiding)
   in
+  let is_require_wrapper (callee : G.expr) : bool =
+    match callee.G.e with
+    | G.N (G.Id (((name : string), _), _))
+    | G.DotAccess (_, _, G.FN (G.Id (((name : string), _), _))) ->
+      List.exists (String.equal name) cfg.Index_lang_rules.require_wrappers
+    | _ -> false
+  in
   let extract_require_spec (expr : G.expr) : string option =
     match expr.G.e with
     | G.Call ({ G.e = G.IdSpecial (G.Require, _); _ }, args) ->
@@ -310,6 +318,23 @@ let collect_imports ~(cfg : Index_lang_rules.t)
        | [G.Arg { G.e = G.L (G.String (_, (spec, _), _)); _ }] -> Some spec
        | _ -> None)
     | _ -> None
+  in
+  (* x of a require wrapper called on [require(x)] *)
+  let wrapped_require_spec (expr : G.expr) : string option =
+    match expr.G.e with
+    | G.Call ((callee : G.expr), (_, [ G.Arg (inner : G.expr) ], _))
+      when is_require_wrapper callee ->
+      extract_require_spec inner
+    | _ -> None
+  in
+  (* The specifier of a require, bare or wrapped, and the import it gives *)
+  let required (expr : G.expr) : (string * import_binds) option =
+    match extract_require_spec expr with
+    | Some (spec : string) -> Some (spec, Binds_module)
+    | None ->
+      Option.map
+        (fun (spec : string) -> (spec, Binds_module_with_default))
+        (wrapped_require_spec expr)
   in
   let mk_filename_mn (spec : string) : G.module_name =
     G.FileName (spec, Tok.unsafe_fake_tok spec)
@@ -333,15 +358,15 @@ let collect_imports ~(cfg : Index_lang_rules.t)
                 (Names.Module_qn.concat qn key))
             st names
       in
-      match (extract_require_spec rhs, ent.G.name) with
-      | Some spec, G.EN (G.Id ((local, tok), _))
+      match (required rhs, ent.G.name) with
+      | Some (spec, binds), G.EN (G.Id ((local, tok), _))
         when Int.compare (String.length local) 0 > 0 -> (
         match qn_of_specifier spec with
         | None -> st
         | Some (qn : Names.Module_qn.t) ->
-          add ~tok ~static:false ~global:false ~binds:Binds_module
-            ~alias:(Some local) ~role:Role_binds ~hidden:[] st local qn)
-      | Some spec, G.EPattern (G.PatRecord (_, fields, _)) ->
+          add ~tok ~static:false ~global:false ~binds ~alias:(Some local)
+            ~role:Role_binds ~hidden:[] st local qn)
+      | Some (spec, Binds_module), G.EPattern (G.PatRecord (_, fields, _)) ->
         bind_names spec
           (List.filter_map
              (fun (((dotted_name : G.dotted_ident), (value_pat : G.pattern))) ->

@@ -1,0 +1,14 @@
+rules:
+  - id: import-default-helper-of-namespace-export-module
+    languages: [ts]
+    severity: ERROR
+    message: >
+      The export inside namespace run is no ES export of a, so a is no ES
+      module and __importDefault(require("./a")).default is its module value run.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,13 @@
+rules:
+  - id: import-default-helper-of-commonjs-module
+    languages: [ts]
+    severity: ERROR
+    message: >
+      __importDefault(require("./a")).default is the module value of a CommonJS module, run.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

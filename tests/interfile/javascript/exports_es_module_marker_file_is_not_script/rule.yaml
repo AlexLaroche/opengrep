@@ -1,0 +1,14 @@
+rules:
+  - id: exports-es-module-marker-file-is-not-script
+    languages: [js]
+    severity: ERROR
+    message: >
+      a sets the __esModule marker on exports, so it is a module and its run
+      binds in no other file; b is a script, whose go binds in main.js.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

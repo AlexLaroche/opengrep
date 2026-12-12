@@ -93,6 +93,21 @@ type scope_kind =
   | Scope_extension of Func_info.t
   | Scope_object of Func_info.t list Common.SMap.t
   | Scope_local_value
+  (* A module whose member default is [default] (see
+     [Types.Binds_module_with_default]). *)
+  | Scope_module_with_default of {
+      module_qn : Names.Module_qn.t;
+      default : module_default;
+    }
+
+(* The member default of a module that an interop helper returns: the
+   export default of an ES module; for another module, the kinds that its
+   module value binds, or the module itself when it assigns no module
+   value. *)
+and module_default =
+  | Default_export
+  | Default_value of scope_kind list
+  | Default_module
 
 type scope_entry = {
   kind : scope_kind;
@@ -122,6 +137,7 @@ let class_of_entries (entries : scope_entry list) : Names.Class_qn.t option =
       | Scope_function _
       | Scope_object _
       | Scope_local_value
+      | Scope_module_with_default _
       | Scope_extension _ -> None)
     entries
 
@@ -135,6 +151,7 @@ let companion_of_entries (entries : scope_entry list)
       | Scope_function _
       | Scope_object _
       | Scope_local_value
+      | Scope_module_with_default _
       | Scope_extension _ -> None)
     entries
 
@@ -147,6 +164,7 @@ let functions_of_entries (entries : scope_entry list) : Func_info.t list =
       | Scope_companion _
       | Scope_object _
       | Scope_local_value
+      | Scope_module_with_default _
       | Scope_extension _ -> None)
     entries
 
@@ -159,6 +177,7 @@ let extensions_of_entries (entries : scope_entry list) : Func_info.t list =
       | Scope_companion _
       | Scope_object _
       | Scope_local_value
+      | Scope_module_with_default _
       | Scope_function _ -> None)
     entries
 
@@ -171,6 +190,22 @@ let object_of_entries (entries : scope_entry list)
       | Scope_class _
       | Scope_companion _
       | Scope_function _
+      | Scope_local_value
+      | Scope_module_with_default _
+      | Scope_extension _ -> None)
+    entries
+
+let module_with_default_of_entries (entries : scope_entry list)
+    : (Names.Module_qn.t * module_default) option =
+  List.find_map
+    (fun (entry : scope_entry) ->
+      match entry.kind with
+      | Scope_module_with_default { module_qn; default } ->
+        Some (module_qn, default)
+      | Scope_class _
+      | Scope_companion _
+      | Scope_function _
+      | Scope_object _
       | Scope_local_value
       | Scope_extension _ -> None)
     entries
@@ -189,7 +224,8 @@ let equal_kind (left : scope_kind) (right : scope_kind) : bool =
   | Scope_local_value, Scope_local_value -> true
   | Scope_object _, Scope_object _ -> false
   | (Scope_function _ | Scope_extension _ | Scope_class _ | Scope_companion _
-    | Scope_object _ | Scope_local_value), _ -> false
+    | Scope_object _ | Scope_local_value | Scope_module_with_default _), _ ->
+    false
 
 let keep_distinct (entries : scope_entry list) : scope_entry list =
   List_.uniq_by

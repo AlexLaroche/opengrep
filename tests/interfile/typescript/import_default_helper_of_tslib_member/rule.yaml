@@ -1,0 +1,14 @@
+rules:
+  - id: import-default-helper-of-tslib-member
+    languages: [ts]
+    severity: ERROR
+    message: >
+      tslib_1.__importDefault(require("./a")).default, the tslib helper called
+      as a member, is the module value of a CommonJS module, run.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,13 @@
+rules:
+  - id: interop-require-default-of-object-module
+    languages: [js]
+    severity: ERROR
+    message: >
+      _interopRequireDefault(require("./a")).default is the object that a assigns to module.exports, so its run is reached and its default property keep is not.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

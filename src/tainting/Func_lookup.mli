@@ -60,6 +60,21 @@ type scope_kind =
   | Scope_extension of Func_info.t
   | Scope_object of Func_info.t list Common.SMap.t
   | Scope_local_value
+  (* A module whose member default is [default] (see
+     [Types.Binds_module_with_default]). *)
+  | Scope_module_with_default of {
+      module_qn : Names.Module_qn.t;
+      default : module_default;
+    }
+
+(* The member default of a module that an interop helper returns: the
+   export default of an ES module; for another module, the kinds that its
+   module value binds, or the module itself when it assigns no module
+   value. *)
+and module_default =
+  | Default_export
+  | Default_value of scope_kind list
+  | Default_module
 
 type scope_entry = {
   kind : scope_kind;
@@ -82,6 +97,9 @@ val companion_of_entries : scope_entry list -> Names.Class_qn.t option
 val functions_of_entries : scope_entry list -> Func_info.t list
 
 val extensions_of_entries : scope_entry list -> Func_info.t list
+
+val module_with_default_of_entries :
+  scope_entry list -> (Names.Module_qn.t * module_default) option
 
 val object_of_entries :
   scope_entry list -> Func_info.t list Common.SMap.t option

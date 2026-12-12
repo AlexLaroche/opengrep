@@ -1,0 +1,13 @@
+rules:
+  - id: interop-require-default-of-false-marker
+    languages: [js]
+    severity: ERROR
+    message: >
+      A false __esModule fails the helper's test, so _a.default is the exported object: its go is run, and it is not keep.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

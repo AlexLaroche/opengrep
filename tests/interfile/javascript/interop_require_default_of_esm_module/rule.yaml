@@ -1,0 +1,13 @@
+rules:
+  - id: interop-require-default-of-esm-module
+    languages: [js]
+    severity: ERROR
+    message: >
+      _interopRequireDefault(require("./a")).default is the default export of a module that sets __esModule.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

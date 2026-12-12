@@ -976,6 +976,9 @@ type binding_target =
   | Bound_class of Names.Class_qn.t
   | Bound_functions of func_info list
   | Bound_object of func_info list Common.SMap.t
+  (* A module whose member default is the one given (see
+     [Types.Binds_module_with_default]). *)
+  | Bound_module_with_default of Names.Module_qn.t * Func_lookup.module_default
 
 type name_position =
   | Term_position
@@ -1024,6 +1027,24 @@ let class_in_scope ~(func_lookup : Func_lookup.t)
   Func_lookup.class_of_entries
     (entries_in_scope ~func_lookup ~caller_parent_path name)
 
+(* The target of a module value that binds [kinds]: a class, or functions.
+   The kinds come from a JavaScript or TypeScript module, so
+   none is a companion. *)
+let binding_of_kinds (kinds : Func_lookup.scope_kind list)
+    : binding_target option =
+  let entries =
+    List.map
+      (fun (kind : Func_lookup.scope_kind) ->
+        { Func_lookup.kind; parent_path = [] })
+      kinds
+  in
+  match Func_lookup.class_of_entries entries with
+  | Some (class_qn : Names.Class_qn.t) -> Some (Bound_class class_qn)
+  | None -> (
+    match Func_lookup.functions_of_entries entries with
+    | (_ :: _) as funcs -> Some (Bound_functions funcs)
+    | [] -> None)
+
 let head_binding ~(func_lookup : Func_lookup.t)
     ~(caller_parent_path : IL.name option list) ~(position : name_position)
     (segment : string) : binding_target option =
@@ -1041,14 +1062,33 @@ let head_binding ~(func_lookup : Func_lookup.t)
     match Func_lookup.object_of_entries entries with
     | Some (members : func_info list Common.SMap.t) ->
       Some (Bound_object members)
-    | None ->
-      Option.map
-        (fun (qn : Names.Module_qn.t) -> Bound_module qn)
-        (Func_lookup.resolve_alias func_lookup segment)))
+    | None -> (
+      match Func_lookup.module_with_default_of_entries entries with
+      | Some ((module_qn : Names.Module_qn.t),
+              (default : Func_lookup.module_default)) ->
+        Some (Bound_module_with_default (module_qn, default))
+      | None ->
+        Option.map
+          (fun (qn : Names.Module_qn.t) -> Bound_module qn)
+          (Func_lookup.resolve_alias func_lookup segment))))
 
-let attribute_of ~(func_lookup : Func_lookup.t) ~(position : name_position)
-    (target : binding_target) (segment : string) : binding_target option =
+let rec attribute_of ~(func_lookup : Func_lookup.t)
+    ~(position : name_position) (target : binding_target) (segment : string)
+    : binding_target option =
   match target with
+  | Bound_module_with_default
+      ((module_qn : Names.Module_qn.t), (default : Func_lookup.module_default))
+    -> (
+    match default with
+    | Func_lookup.Default_value (kinds : Func_lookup.scope_kind list)
+      when String.equal segment "default" ->
+      binding_of_kinds kinds
+    | Func_lookup.Default_module when String.equal segment "default" ->
+      Some (Bound_module module_qn)
+    | Func_lookup.Default_export
+    | Func_lookup.Default_value _
+    | Func_lookup.Default_module ->
+      attribute_of ~func_lookup ~position (Bound_module module_qn) segment)
   | Bound_module (module_qn : Names.Module_qn.t) -> (
     match Func_lookup.module_attribute func_lookup module_qn segment with
     | Some (Func_lookup.Attr_functions funcs) -> Some (Bound_functions funcs)
@@ -1360,6 +1400,7 @@ let class_qn_of_type_name ~(func_lookup : Func_lookup.t)
           with
           | Some (Bound_class (class_qn : Names.Class_qn.t)) -> Some class_qn
           | Some (Bound_module _)
+          | Some (Bound_module_with_default _)
           | Some (Bound_object _)
           | Some (Bound_functions _)
           | None -> None)
@@ -1536,7 +1577,9 @@ let rec receiver_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     match
       match chain_target with
       | Some (Bound_class (class_qn : Names.Class_qn.t)) -> Some class_qn
-      | Some (Bound_functions _ | Bound_object _ | Bound_module _)
+      | Some
+          ( Bound_functions _ | Bound_object _ | Bound_module _
+          | Bound_module_with_default _ )
       | None -> (
         let (funcs : func_info list) = callee_functions () in
         match return_type_class_qn ~func_lookup ~caller_parent_path funcs with
@@ -1655,6 +1698,7 @@ let identify_callee_interfile ~(lang : Lang.t)
       else None
     | Some (Bound_object _)
     | Some (Bound_module _)
+    | Some (Bound_module_with_default _)
     | None -> None
   in
   let of_entries (entries : Func_lookup.scope_entry list) : fn_id option =

@@ -1,0 +1,13 @@
+rules:
+  - id: interop-require-default-of-class-module
+    languages: [js]
+    severity: ERROR
+    message: >
+      _interopRequireDefault(require("./a")).default is the class Runner, the module value of a.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

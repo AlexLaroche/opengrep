@@ -45,6 +45,7 @@ let is_extension_binding (binding : Scope_binding.positioned_binding) : bool =
       | Func_lookup.Scope_function _
       | Func_lookup.Scope_object _
       | Func_lookup.Scope_local_value
+      | Func_lookup.Scope_module_with_default _
       | Func_lookup.Scope_class _
       | Func_lookup.Scope_companion _ -> false)
     binding.Scope_binding.pb_kinds

@@ -1,0 +1,14 @@
+rules:
+  - id: interop-require-default-local-is-not-module-value
+    languages: [js]
+    severity: ERROR
+    message: >
+      _interopRequireDefault returns the module or an object around it, so
+      _b is not the module value go; the plain require _a is run.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

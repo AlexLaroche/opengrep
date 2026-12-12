@@ -1,0 +1,13 @@
+rules:
+  - id: interop-require-default-of-other-object-marker
+    languages: [js]
+    severity: ERROR
+    message: >
+      The marker on another object leaves a without __esModule, so the helper wraps run as default and keep is not read.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -156,6 +156,12 @@ type t = {
   object_members_bind_in_namespace : bool;
   dict_literal_is_object_definition : bool;
   module_is_returned_value : bool;
+  (* Functions whose call on [require(x)] has the value of module x for
+     the index: the interop helpers that Babel ([_interopRequireDefault],
+     [_interopRequireWildcard]) and TypeScript ([__importDefault],
+     [__importStar]) emit, called bare or as a member of a helper module
+     such as tslib. *)
+  require_wrappers : string list;
   companion_object_has_own_name : bool;
   unaliased_import_binds : unaliased_import_local;
   hiding_alias : string option;

@@ -356,6 +356,34 @@ module as a fixpoint over the export rows of each file
   `exports_default_property_member/`,
   `exports_default_property_function_member/`,
   `module_exports_default_property_keeps_module_value/`).
+- A require wrapped in an interop helper of Babel or TypeScript
+  (`_interopRequireDefault`, `_interopRequireWildcard`, `__importDefault`,
+  `__importStar`, bare or as a member of a helper module such as tslib;
+  `Index_lang_rules.require_wrappers`) imports the module
+  (`Types.Binds_module_with_default`). Its member `default` follows the
+  helper's `__esModule` test: the export `default` of an ES module (ES
+  export or re-export syntax, or a `true` `__esModule` marker that the
+  exported object holds, `Object.defineProperty(exports, "__esModule",
+  { value: true })` or `exports.__esModule = true`; `Scope_module.exports`
+  `es_modules`), else the module value, else the exported object itself;
+  a module value that is another module gives no target. Only a literal
+  `true` marker at the top level counts (not minified `!0`, nor one in a
+  nested block), an `export` inside a TypeScript namespace makes no ES
+  module, a `module.exports = X` drops the marker only when it comes
+  after the statement that sets it, and a file that sets the marker is a
+  module, not a script
+  (`tests/interfile/javascript/exports_es_module_marker_file_is_not_script/`,
+  `tests/interfile/javascript/interop_require_default_*`,
+  `tests/interfile/typescript/import_default_helper_*`). The local is not
+  the module value (`interop_require_default_local_is_not_module_value/`),
+  and a call of another function on a require is no import
+  (`call_on_require_is_not_module/`). A destructured
+  `const { default: d } = _interopRequireDefault(require(x))` is no import.
+  Babel's two-argument
+  `_interopRequireWildcard(require(x), true)` and esbuild's `__toESM` are
+  not recognised. A namespace import
+  `import * as m` lowers as `import m = require(x)` does, so its
+  `m.default` is not the module value.
 - `exports["f"]` is the property `f`, as `exports.f` is
   (`Scope_module.property_access`;
   `tests/interfile/javascript/exports_index_property_member/`).

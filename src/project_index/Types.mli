@@ -31,6 +31,12 @@ type import_binds =
   | Binds_constant
   | Binds_type
   | Binds_module
+  (* A require wrapped in an interop helper of Babel or TypeScript,
+     [_interopRequireDefault(require(x))], which returns a module that sets
+     __esModule and wraps any other as default: its member default is the
+     export default of an ES module, else the module value, else the
+     exported object. *)
+  | Binds_module_with_default
 
 (* [Role_reexports] is a directive that re-exports names without binding
    them in its file (JavaScript [export * from]); [Role_binds_and_reexports]

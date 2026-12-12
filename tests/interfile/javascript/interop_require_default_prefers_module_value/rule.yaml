@@ -1,0 +1,14 @@
+rules:
+  - id: interop-require-default-prefers-module-value
+    languages: [js]
+    severity: ERROR
+    message: >
+      a does not set __esModule, so _interopRequireDefault wraps its module
+      value run as default, and the default property keep is not read.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
