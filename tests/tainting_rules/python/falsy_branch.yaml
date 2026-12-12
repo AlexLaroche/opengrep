@@ -1,0 +1,15 @@
+rules:
+  - id: falsy-branch
+    severity: WARNING
+    message: >-
+      A Python object defines its own truth, so a value that tests false may
+      hold data and keeps its taint.
+    languages:
+      - python
+    mode: taint
+    options:
+      taint_assume_safe_falsy: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

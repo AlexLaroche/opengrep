@@ -1,0 +1,16 @@
+rules:
+  - id: falsy-callback-parameter-keeps-callback
+    languages: [js]
+    severity: ERROR
+    message: >
+      With taint_assume_safe_falsy, a check that a callback parameter is falsy
+      leaves the call of the parameter resolved to the function the caller
+      passed.
+    mode: taint
+    options:
+      taint_interfile: true
+      taint_assume_safe_falsy: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

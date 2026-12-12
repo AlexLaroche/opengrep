@@ -3734,6 +3734,45 @@ let prune_branch_if_unreachable (lang : Lang.t) (cond : IL.exp)
       Lval_env.mark_dead in'
   | _ -> in'
 
+(* The variable that is falsy on the branch [branch_direction] of [cond]:
+   [x] on the false branch of [if (x)], [x] on the true branch of [if (!x)].
+   A field or an element is left out: cleaning [o.f] turns the shape of a
+   parameter [o] into an object shape, so a call of [o] or of [o.m] no
+   longer resolves to the function the caller passed, and an index that
+   normalises to any element would clean the whole container. *)
+let falsy_variable_of_branch (cond : IL.exp) (branch_direction : bool) :
+    IL.lval option =
+  match (cond.IL.e, branch_direction) with
+  | IL.Fetch ({ IL.base = IL.Var _; rev_offset = []; _ } as lval), false
+  | ( IL.Operator
+        ( (G.Not, _),
+          [
+            IL.Unnamed
+              {
+                IL.e = IL.Fetch ({ IL.base = IL.Var _; rev_offset = []; _ } as lval);
+                _;
+              };
+          ]
+        ),
+      true ) ->
+      Some lval
+  | _ -> None
+
+(* With [taint_assume_safe_falsy], a falsy variable holds no data
+   ([Lang_config.falsy_value_holds_no_data]). *)
+let clean_falsy_variable (env : env) (cond : IL.exp) (branch_direction : bool)
+    (in' : Lval_env.t) : Lval_env.t =
+  let lang = env.taint_inst.lang in
+  if
+    not
+      (env.taint_inst.options.taint_assume_safe_falsy
+      && Lang_config.falsy_value_holds_no_data lang)
+  then in'
+  else
+    match falsy_variable_of_branch cond branch_direction with
+    | Some (lval : IL.lval) -> Lval_env.clean lang in' lval
+    | None -> in'
+
 let guards_are_recognised (env : env) : bool =
   env.taint_inst.options.effect_guards
   || Lang.equal env.taint_inst.lang Lang.Clojure
@@ -3861,6 +3900,7 @@ let rec transfer : env -> fun_cfg:F.fun_cfg -> Lval_env.t D.transfn =
     | TrueNode cond ->
         let pruned =
           prune_branch_if_unreachable env.taint_inst.lang cond true in'
+          |> clean_falsy_variable env cond true
         in
         recognised_guards env ~negated:false fun_cfg.params cond
         |> List.fold_left
@@ -3872,6 +3912,7 @@ let rec transfer : env -> fun_cfg:F.fun_cfg -> Lval_env.t D.transfn =
     | FalseNode cond ->
         let pruned =
           prune_branch_if_unreachable env.taint_inst.lang cond false in'
+          |> clean_falsy_variable env cond false
         in
         recognised_guards env ~negated:true fun_cfg.params cond
         |> List.fold_left

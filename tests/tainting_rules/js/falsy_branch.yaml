@@ -1,0 +1,15 @@
+rules:
+  - id: falsy-branch
+    severity: WARNING
+    message: >-
+      On the branch where a variable is falsy it holds no data, so its taint
+      does not reach the sink there; a field or an element keeps its taint.
+    languages:
+      - javascript
+    mode: taint
+    options:
+      taint_assume_safe_falsy: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

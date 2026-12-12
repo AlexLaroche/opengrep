@@ -1,0 +1,15 @@
+rules:
+  - id: falsy-branch
+    severity: WARNING
+    message: >-
+      On the branch where a value is falsy it carries no data, so its taint
+      does not reach the sink there.
+    languages:
+      - typescript
+    mode: taint
+    options:
+      taint_assume_safe_falsy: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -650,6 +650,18 @@ let callable_operands (op : AST_generic.operator) (operands : 'a list) :
   | AST_generic.And, last :: _ -> [ last ]
   | _ -> operands
 
+(* Languages where a condition tests the truth of any value and every value
+   that tests false holds no data: [''], [0], [NaN], [null], [undefined] and
+   [false] in JavaScript and TypeScript ([document.all] aside). Python is
+   not one: an object defines its own truth ([__bool__], [__len__]), and an
+   XML element without children tests false yet holds text. *)
+let falsy_value_holds_no_data (lang : Lang.t) : bool =
+  match lang with
+  | Lang.Js
+  | Lang.Ts ->
+      true
+  | _ -> false
+
 (* Whether the value of [o.m], for a method [m], is bound to [o], so that a
    call of it receives [o] as [this] or [self]. In JavaScript and TypeScript
    it is the function alone, which a call receives no [o] for; in Lua it is

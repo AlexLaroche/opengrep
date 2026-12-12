@@ -1,0 +1,13 @@
+rules:
+  - id: falsy-branch-without-option
+    severity: WARNING
+    message: >-
+      Without taint_assume_safe_falsy, a falsy value keeps its taint, as a
+      flag the attacker chose may matter to the sink.
+    languages:
+      - javascript
+    mode: taint
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

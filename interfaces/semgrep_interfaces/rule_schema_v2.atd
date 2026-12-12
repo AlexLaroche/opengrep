@@ -242,6 +242,7 @@ type rule_options = {
   ?taint_assume_safe_comparisons: bool option;
   ?taint_assume_safe_booleans: bool option;
   ?taint_assume_safe_numbers: bool option;
+  ?taint_assume_safe_falsy: bool option;
   ?taint_only_propagate_through_assignments: bool option;
 
   ?ac_matching: bool option;
