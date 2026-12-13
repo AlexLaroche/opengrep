@@ -752,36 +752,6 @@ let exported_definitions (export_tok : tok) (defs : definition list) :
   |> List.concat_map (fun (((ent, _) as def) : definition) ->
          [ DefStmt def; M (Export (export_tok, ent.name)) ])
 
-(* `export default d` *)
-let default_exported_definitions (export_tok : tok) (default_tok : tok)
-    (defs : definition list) : stmt list =
-  defs
-  |> List.concat_map (fun (((ent, defkind) as def) : definition) ->
-         match defkind with
-         (* an interface has no value that a default could hold *)
-         | ClassDef { c_kind = G.Interface, _; _ } ->
-             [ DefStmt def; M (Export (export_tok, ent.name)) ]
-         | _ ->
-             let default_decl, default_name =
-               let expr = idexp ent.name in
-               Ast_js.mk_default_entity_def default_tok expr
-             in
-
-             (*
-                 We translate into 3 statements:
-
-                   export default const foo = bar
-
-                 -->
-
-                   const foo = bar
-                   const default = foo
-                   export default
-              *)
-             [
-               DefStmt def; DefStmt default_decl; M (Export (export_tok, default_name));
-             ])
-
 let rec decorator_member_expression (env : env)
     ((v1, v2, v3) : CST.decorator_member_expression) : a_ident list =
   let v1 = anon_choice_type_id_b8f8ced env v1 in
@@ -3054,8 +3024,7 @@ and export_statement (env : env) (x : CST.export_statement) : stmt list =
                     | `Exp_choice_auto_semi (v1, v2) ->
                         let e = expression env v1 in
                         let _semi = semicolon env v2 in
-                        let def, n = Ast_js.mk_default_entity_def tok_default e in
-                        [ DefStmt def; M (Export (export_tok, n)) ])
+                        Ast_js.default_exported_value export_tok tok_default e)
               in
               v3)
       | `Export_type_export_clause_opt_from_clause_choice_auto_semi

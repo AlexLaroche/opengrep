@@ -88,6 +88,17 @@ let fix_sgrep_module_item xs =
   | [x] -> Stmt x
   | xs -> Stmts xs
 
+(* [export default d]: the value of an anonymous function or class is the
+ * default export, as for [export default e] *)
+let export_default_decls (export_tok : tok) (default_tok : tok)
+    (defs : definition list) : stmt list =
+  match defs with
+  | [({name = (s, _); _}, FuncDef def)] when String.equal s anon_semgrep_lambda ->
+      default_exported_value export_tok default_tok (Fun (def, None))
+  | [({name = (s, _); _}, ClassDef def)] when String.equal s anon_semgrep_lambda ->
+      default_exported_value export_tok default_tok (Class (def, None))
+  | _ -> default_exported_definitions export_tok default_tok defs
+
 let mk_Fun ?(id=None) ?(attrs=[]) ?(props=[])
   f_kind (_generics,f_params,f_rettype) (lc,xs,rc) =
   let f_attrs = (props |> List.map attr) @ attrs in
@@ -600,12 +611,12 @@ export_decl:
       ) }
  (* in theory just func/gen/class, no lexical_decl *)
  | T_EXPORT T_DEFAULT decl
-    { $3 |> List.map (fun v -> DefStmt v) (* $1, ExportDefaultDecl ($2, $3) *) }
+    { export_default_decls $1 $2 $3 }
  | T_EXPORT T_DEFAULT assignment_expr_no_stmt sc
-    { [] (* $1, ExportDefaultExpr ($2, $3, $4) *)  }
+    { default_exported_value $1 $2 $3 }
  (* ugly hack because should use assignment_expr above instead*)
  | T_EXPORT T_DEFAULT object_literal sc
-    { [] (* $1, ExportDefaultExpr ($2, Object $3, $4) *)  }
+    { default_exported_value $1 $2 (Obj $3) }
 
 
 export_names:
