@@ -1,0 +1,13 @@
+rules:
+  - id: promise-executor-resolve-value
+    languages: [ts]
+    severity: ERROR
+    message: >
+      A promise built by new Promise holds the value its executor passes to resolve.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

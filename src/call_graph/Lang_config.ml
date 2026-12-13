@@ -583,6 +583,17 @@ let get (lang : Lang.t) : t =
   | Lang.Vb -> vb
   | _ -> empty
 
+(* A constructor whose argument is an executor: [new Promise(executor)] holds
+   the value that the executor passes to its first parameter (resolve). It is
+   recognised by its name: the global Promise and the libraries that take its
+   name (bluebird, Q) call the executor with resolve as its first argument. *)
+let is_promise_constructor (lang : Lang.t) (name : string) : bool =
+  match lang with
+  | Lang.Js
+  | Lang.Ts ->
+      String.equal name "Promise"
+  | _ -> false
+
 let uses_new_keyword (lang : Lang.t) : bool =
   match (get lang).construction with
   | New_keyword -> true

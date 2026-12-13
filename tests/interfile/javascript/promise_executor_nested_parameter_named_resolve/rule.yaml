@@ -1,0 +1,13 @@
+rules:
+  - id: promise-executor-nested-parameter-named-resolve
+    languages: [js]
+    severity: ERROR
+    message: >
+      A call of a nested function's own parameter does not resolve the promise, whatever its name.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

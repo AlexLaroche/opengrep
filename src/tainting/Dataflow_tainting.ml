@@ -123,6 +123,9 @@ type env = {
           current pass. Used to gate the outer self-sig convergence loop in
           [fixpoint_aux]: a pass without any self-recursive call needs no
           retry. *)
+  fun_lambdas : IL.lambdas_cfgs;
+      (** The lambdas declared directly in the function or lambda under
+          analysis; deeper lambdas are in the maps of their parents. *)
   signature_db : Shape_and_sig.signature_database option;
       (** Signature database for inter-procedural taint analysis *)
   builtin_signature_db : Shape_and_sig.builtin_signature_database option;
@@ -3179,6 +3182,121 @@ let new_with_intrafile env _result_lval _ty args constructor =
       in
       (all_args_taints, Bot, lval_env)
 
+(* The arguments of the calls of [resolve] in the functions nested in
+   [fun_cfg], at any depth: [reachable_nodes] enters nested functions. *)
+let nested_resolve_arguments (resolve : IL.name) (fun_cfg : IL.fun_cfg) :
+    IL.lval list =
+  IL.NameMap.fold
+    (fun (_ : IL.name) (nested : IL.fun_cfg) (acc : IL.lval list) ->
+      let own =
+        LV.reachable_nodes nested
+        |> Seq.filter_map (fun (node : IL.node) ->
+               match node.n with
+               | NInstr
+                   {
+                     i =
+                       Call
+                         ( _,
+                           { e = Fetch { base = Var f; rev_offset = [] }; _ },
+                           Unnamed { e = Fetch arg; _ } :: _ );
+                     _;
+                   }
+                 when G.SId.equal f.sid resolve.sid ->
+                   Some arg
+               | _ -> None)
+        |> List.of_seq
+      in
+      own @ acc)
+    fun_cfg.lambdas []
+
+(* The taints, where the [new] is, of the variables that the functions
+   nested in [executor] pass to its first parameter. *)
+let nested_callback_taints (env : env) (executor : IL.lval) : Taints.t =
+  match LV.lval_is_lambda env.fun_lambdas executor with
+  | Some (_, ({ params = Param { pname = resolve; _ } :: _; _ } as cfg)) ->
+      nested_resolve_arguments resolve cfg
+      |> List.fold_left
+           (fun (acc : Taints.t) (arg : IL.lval) ->
+             match Lval_env.find_lval_poly env.taint_inst.lang env.lval_env arg with
+             | Some ((taints : Taints.t), _) -> Taints.union acc taints
+             | None -> acc)
+           Taints.empty
+  | Some _
+  | None ->
+      Taints.empty
+
+(* The taints of [new Promise(executor)]: the taints of what the executor
+   passes to its first parameter (resolve), as its signature records the
+   calls. A parameter of the executor passed to resolve carries no taint. A
+   function nested in the executor can be passed to a callee without a
+   signature (a socket's callback) and then has no signature. For every
+   nested function, a variable that it passes to resolve has the taint that
+   it has where the [new] is. *)
+let promise_executor_taints (env : env) (ty : G.type_)
+    (args : IL.exp IL.argument list) : Taints.t =
+  let is_promise =
+    match
+      Option.bind (Ty_bare_name.class_name_of_ty ty)
+        Ty_bare_name.bare_name_of_name
+    with
+    | Some (class_name : string) ->
+        Lang_config.is_promise_constructor env.taint_inst.lang class_name
+    | None -> false
+  in
+  match args with
+  | Unnamed { e = Fetch executor; _ } :: _ when is_promise -> (
+      match
+        Lval_env.find_lval_poly env.taint_inst.lang env.lval_env executor
+      with
+      | Some (_, Fun (executor_sig : Signature.t)) -> (
+          (* The executor's parameters, in the index space of the
+             enclosing function's parameters. *)
+          let executor_params : T.arg list =
+            executor_sig.params
+            |> List.mapi (fun (index : int) (param : Signature.param) ->
+                   (index, param))
+            |> List.filter_map (fun ((index : int), (param : Signature.param)) ->
+                   match param with
+                   | P name
+                   | POpt name ->
+                       Some { T.name; index }
+                   | PRest _
+                   | PKwd _
+                   | PContext _
+                   | Other ->
+                       None)
+          in
+          let is_executor_param (taint : T.taint) : bool =
+            match taint.orig with
+            | Var { base = BArg (arg : T.arg); _ } ->
+                List.exists (T.equal_arg arg) executor_params
+            | _ -> false
+          in
+          match executor_sig.params with
+          | (P name | POpt name) :: _ ->
+              let resolve : T.arg = { name; index = 0 } in
+              Effects.fold
+                (fun (eff : Effect.t) (acc : Taints.t) ->
+                  match eff with
+                  | ToSinkInCall
+                      {
+                        arg;
+                        args_taints = Unnamed ((taints : Taints.t), _) :: _;
+                        _;
+                      }
+                    when T.equal_arg arg resolve ->
+                      Taints.union acc
+                        (Taints.filter
+                           (fun (guarded : T.guarded_taint) ->
+                             not (is_executor_param guarded.taint))
+                           taints)
+                  | _ -> acc)
+                executor_sig.effects Taints.empty
+              |> Taints.union (nested_callback_taints env executor)
+          | _ -> Taints.empty)
+      | _ -> Taints.empty)
+  | _ -> Taints.empty
+
 let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
   let check_expr env = check_tainted_expr env in
   let check_instr = function
@@ -3331,10 +3449,11 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
               type_of_expr e
           in
           (all_call_taints, shape, lval_env)
-    | New (result_lval, ty, Some constructor, args) -> (
-        if env.taint_inst.options.taint_intrafile then
-          new_with_intrafile env result_lval ty args constructor
-        else
+    | New (result_lval, ty, Some constructor, args) ->
+        let taints, shape, lval_env =
+          if env.taint_inst.options.taint_intrafile then
+            new_with_intrafile env result_lval ty args constructor
+          else (
           let args_taints, all_args_taints, lval_env =
             check_function_call_arguments env args
           in
@@ -3356,7 +3475,14 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
                 else all_args_taints
               in
               (all_args_taints, Bot, lval_env))
-    | New (_lval, _ty, None, args) ->
+        in
+        let executor_taints =
+          if env.taint_inst.options.taint_only_propagate_through_assignments
+          then Taints.empty
+          else promise_executor_taints env ty args
+        in
+        (Taints.union taints executor_taints, shape, lval_env)
+    | New (_lval, ty, None, args) ->
         (* 'New' without reference to constructor *)
         let args_taints, all_args_taints, lval_env =
           check_function_call_arguments env args
@@ -3368,7 +3494,7 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
         let all_args_taints =
           if env.taint_inst.options.taint_only_propagate_through_assignments
           then Taints.empty
-          else all_args_taints
+          else Taints.union all_args_taints (promise_executor_taints env ty args)
         in
         (all_args_taints, Bot, lval_env)
     | CallSpecial (_, (op, _), args) ->
@@ -4148,6 +4274,7 @@ and fixpoint_aux taint_inst func ?(needed_vars = IL.NameSet.empty)
       effects_acc = ref Effects.empty;
       did_self_recurse = ref false;
       calls_member_value = false;
+      fun_lambdas = fun_cfg.lambdas;
       signature_db;
       builtin_signature_db;
       call_graph;
@@ -4354,6 +4481,7 @@ and (fixpoint :
           effects_acc = ref Effects.empty;
           did_self_recurse = ref false;
           calls_member_value = false;
+          fun_lambdas = fun_cfg.lambdas;
           signature_db;
           builtin_signature_db;
           call_graph;

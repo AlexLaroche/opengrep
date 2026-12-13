@@ -1,0 +1,13 @@
+rules:
+  - id: promise-executor-value-reassigned-before-resolve
+    languages: [js]
+    severity: ERROR
+    message: >
+      A parameter to which the executor assigns a constant before it passes it to resolve gives the promise no taint.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

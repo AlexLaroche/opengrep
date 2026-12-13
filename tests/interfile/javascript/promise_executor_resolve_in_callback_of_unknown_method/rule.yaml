@@ -1,0 +1,13 @@
+rules:
+  - id: promise-executor-resolve-in-callback-of-unknown-method
+    languages: [js]
+    severity: ERROR
+    message: >
+      A promise holds the value that a function nested in its executor passes to resolve, when that function is only passed to a method of an unknown object.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

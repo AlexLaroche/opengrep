@@ -1,0 +1,13 @@
+rules:
+  - id: promise-executor-resolve-record
+    languages: [js]
+    severity: ERROR
+    message: >
+      A promise holds the taints of a record that its executor passes to resolve.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

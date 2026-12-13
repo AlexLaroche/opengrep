@@ -1,0 +1,13 @@
+rules:
+  - id: promise-executor-resolve-value-declared
+    languages: [js]
+    severity: ERROR
+    message: >
+      A promise held in a variable declared with new Promise holds the value its executor passes to resolve.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

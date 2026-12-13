@@ -1,0 +1,13 @@
+rules:
+  - id: promise-executor-nested-assignment-not-seen
+    languages: [js]
+    severity: ERROR
+    message: >
+      A parameter to which a function nested in the executor assigns a constant before it passes it to resolve keeps the taint it has where the new is.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

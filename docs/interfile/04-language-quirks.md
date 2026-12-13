@@ -1447,6 +1447,27 @@ returns, as the promise `then` returns resolves to that value.
 `onRejected` receives no taint.  A class that defines its own `then`
 keeps it: the call resolves to that method.
 
+A promise built by `new Promise(executor)` in JavaScript and TypeScript
+(`Lang_config.is_promise_constructor`) carries the taint of each value
+that the executor passes to its first parameter, `resolve`, also from a
+function nested in the executor. The taints of the executor's own calls
+come from its signature, which is computed with the enclosing function's
+parameters as they are on entry: a parameter passed to `resolve` carries
+its taint even if the enclosing function assigns it before the `new`,
+and a local variable that the enclosing function computes before the
+`new` carries none. A function nested in the executor can be passed to a
+callee without a signature, such as a socket's callback, and then has no
+signature. For every nested function, a variable that it passes to
+`resolve` carries the taint that the variable has where the `new` is; an
+assignment to the variable in the executor or in the nested function is
+not seen. The promise holds the taints of the value without its shape: a
+record passed to `resolve` taints each of its fields. A value passed to
+`reject`, or a parameter of the executor or of a nested function passed
+to `resolve`, carries no taint. An executor declared outside the
+enclosing function is not followed. The constructor is recognised by its
+name: the global `Promise` and the libraries that take its name
+(bluebird, Q) call the executor with `resolve` as its first argument.
+
 ## JavaScript, TypeScript, Python and Lua: calls of `a || f`
 
 ```javascript
